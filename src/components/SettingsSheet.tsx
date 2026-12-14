@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Cloud,
   Download,
   LogOut,
@@ -11,17 +12,20 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { User } from '@supabase/supabase-js';
-import type { AiProvider, AppSettings, ButlerData } from '../types/butler';
+import type { CloudUserInfo } from '../lib/firebaseSync';
 import { exportButlerJson, parseImportedJson } from '../lib/storage';
-import { signInCloud, signOutCloud, signUpCloud } from '../lib/supabaseSync';
+import type { AiProvider, AppSettings, ButlerData, SyncStatus } from '../types/butler';
 
 interface SettingsSheetProps {
   settings: AppSettings;
   data: ButlerData;
-  cloudUser: User | null;
+  cloudUser: CloudUserInfo | null;
+  firebaseReady: boolean;
+  authBusy: boolean;
+  syncStatus: SyncStatus;
   onUpdateSettings: (next: AppSettings) => void;
-  onCloudUserChange: (user: User | null) => void;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
   onManualSync: () => Promise<void>;
   onImportData: (next: ButlerData) => void;
   onResetDemo: () => void;
@@ -29,69 +33,50 @@ interface SettingsSheetProps {
   onNotify: (msg: string) => void;
 }
 
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.09A12 12 0 0 0 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.29a7.2 7.2 0 0 1 0-4.58V6.62H1.28a12 12 0 0 0 0 10.76l4-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.09c.95-2.84 3.6-4.95 6.72-4.95z"
+      />
+    </svg>
+  );
+}
+
 export function SettingsSheet({
   settings,
   data,
   cloudUser,
+  firebaseReady,
+  authBusy,
+  syncStatus,
   onUpdateSettings,
-  onCloudUserChange,
+  onGoogleSignIn,
+  onGoogleSignOut,
   onManualSync,
   onImportData,
   onResetDemo,
   onClose,
   onNotify,
 }: SettingsSheetProps) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   function updateField<K extends keyof AppSettings>(key: K, val: AppSettings[K]) {
     onUpdateSettings({ ...settings, [key]: val });
-  }
-
-  async function handleSignIn(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthBusy(true);
-    try {
-      const user = await signInCloud(settings, email.trim(), password);
-      onCloudUserChange(user);
-      onNotify('雲端帳號登入成功，開始同步資料！');
-      await onManualSync();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '登入失敗');
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleSignUp() {
-    if (!email.trim() || password.length < 6) {
-      onNotify('請輸入 Email 與至少 6 碼密碼');
-      return;
-    }
-    setAuthBusy(true);
-    try {
-      const res = await signUpCloud(settings, email.trim(), password);
-      if (res.needsEmailConfirm) {
-        onNotify('註冊成功！請到信箱完成驗證後再登入。');
-      } else if (res.user) {
-        onCloudUserChange(res.user);
-        onNotify('註冊並登入成功！');
-        await onManualSync();
-      }
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : '註冊失敗');
-    } finally {
-      setAuthBusy(false);
-    }
-  }
-
-  async function handleSignOut() {
-    await signOutCloud(settings);
-    onCloudUserChange(null);
-    onNotify('已登出雲端帳號（本機資料保留）');
   }
 
   async function handleSyncClick() {
@@ -124,14 +109,170 @@ export function SettingsSheet({
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-header">
-          <h3 className="sheet-title">設定・AI 引擎・雲端同步</h3>
+          <h3 className="sheet-title">設定・Google 雲端同步・外觀</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="關閉設定">
             <X size={18} />
           </button>
         </div>
 
+        {/* Google Cloud Sync (Firebase) */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+            <Cloud size={16} style={{ color: 'var(--brand)' }} /> Google 帳號雲端同步（免填 API）
+          </div>
+
+          {cloudUser ? (
+            <div
+              style={{
+                background: 'var(--surface-subtle)',
+                padding: 14,
+                borderRadius: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {cloudUser.photoURL ? (
+                  <img
+                    src={cloudUser.photoURL}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    style={{ width: 40, height: 40, borderRadius: '50%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: '50%',
+                      background: 'var(--brand)',
+                      color: '#fff',
+                      display: 'grid',
+                      placeItems: 'center',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {(cloudUser.displayName || cloudUser.email || 'G')[0].toUpperCase()}
+                  </div>
+                )}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>
+                    {cloudUser.displayName || 'Google 使用者'}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {cloudUser.email}
+                  </div>
+                </div>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    padding: '4px 8px',
+                    borderRadius: 999,
+                    background: 'var(--fit-soft)',
+                    color: 'var(--fit-accent)',
+                  }}
+                >
+                  <CheckCircle2 size={12} />
+                  {syncStatus === 'syncing' ? '同步中' : '即時同步'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={handleSyncClick}
+                  disabled={syncBusy}
+                >
+                  <RefreshCw size={14} /> {syncBusy ? '同步中...' : '立即同步資料'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void onGoogleSignOut()}
+                >
+                  <LogOut size={14} /> 登出
+                </button>
+              </div>
+            </div>
+          ) : firebaseReady ? (
+            <div
+              style={{
+                background: 'var(--surface-subtle)',
+                padding: 14,
+                borderRadius: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                登入後會自動將你的行事曆、日常記錄、運動數據、自訂動作與主題配色同步到專屬雲端空間，換手機或電腦直接登入即可還原。
+              </div>
+              <button
+                type="button"
+                onClick={() => void onGoogleSignIn()}
+                disabled={authBusy}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  width: '100%',
+                  padding: '12px 16px',
+                  borderRadius: 14,
+                  border: '1.5px solid var(--border-strong)',
+                  background: '#FFFFFF',
+                  color: '#111827',
+                  fontWeight: 700,
+                  fontSize: 14,
+                  cursor: 'pointer',
+                  boxShadow: 'var(--shadow-xs)',
+                }}
+              >
+                <GoogleMark />
+                <span>{authBusy ? '正在開啟 Google 登入…' : '使用 Google 帳號一鍵登入'}</span>
+              </button>
+            </div>
+          ) : (
+            <div
+              style={{
+                background: 'var(--brand-soft)',
+                padding: 14,
+                borderRadius: 16,
+                fontSize: 13,
+                color: 'var(--ink)',
+                lineHeight: 1.6,
+              }}
+            >
+              <strong>尚未綁定 Firebase 專案：</strong>完成一次性免費 Firebase 建立後，系統會自動把連線設定內建到網站中，之後手機與電腦就能直接一鍵 Google 登入，完全免填 API。
+            </div>
+          )}
+        </section>
+
         {/* Appearance */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <section
+          style={{
+            borderTop: '1px solid var(--border)',
+            paddingTop: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontWeight: 600 }}>外觀主題</div>
@@ -230,7 +371,9 @@ export function SettingsSheet({
 
           {settings.aiProvider === 'gemini' && (
             <div className="field">
-              <label htmlFor="gemini-key">Gemini API Key（僅存於本機瀏覽器）</label>
+              <label htmlFor="gemini-key">
+                Gemini API Key（{cloudUser ? '自動跟隨你的 Google 帳號同步' : '僅存於本機'}）
+              </label>
               <input
                 id="gemini-key"
                 type="password"
@@ -244,7 +387,9 @@ export function SettingsSheet({
 
           {settings.aiProvider === 'openai' && (
             <div className="field">
-              <label htmlFor="openai-key">OpenAI API Key（僅存於本機瀏覽器）</label>
+              <label htmlFor="openai-key">
+                OpenAI API Key（{cloudUser ? '自動跟隨你的 Google 帳號同步' : '僅存於本機'}）
+              </label>
               <input
                 id="openai-key"
                 type="password"
@@ -254,113 +399,6 @@ export function SettingsSheet({
                 onChange={(e) => updateField('openaiApiKey', e.target.value)}
               />
             </div>
-          )}
-        </section>
-
-        {/* Supabase Cloud Sync */}
-        <section
-          style={{
-            borderTop: '1px solid var(--border)',
-            paddingTop: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
-            <Cloud size={16} style={{ color: 'var(--cal-accent)' }} /> Supabase 雲端同步（手機／電腦同步）
-          </div>
-          <div className="field">
-            <label htmlFor="sb-url">Supabase Project URL</label>
-            <input
-              id="sb-url"
-              className="input"
-              placeholder="https://xxxx.supabase.co"
-              value={settings.supabaseUrl}
-              onChange={(e) => updateField('supabaseUrl', e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="sb-key">Supabase Anon Key</label>
-            <input
-              id="sb-key"
-              type="password"
-              className="input"
-              placeholder="eyJhbGciOi..."
-              value={settings.supabaseAnonKey}
-              onChange={(e) => updateField('supabaseAnonKey', e.target.value)}
-            />
-          </div>
-
-          {cloudUser ? (
-            <div
-              style={{
-                background: 'var(--surface-subtle)',
-                padding: 12,
-                borderRadius: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-            >
-              <div style={{ fontSize: 13 }}>
-                已登入雲端帳號：<strong>{cloudUser.email}</strong>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  style={{ flex: 1 }}
-                  onClick={handleSyncClick}
-                  disabled={syncBusy}
-                >
-                  <RefreshCw size={14} /> {syncBusy ? '同步中...' : '立即雙向同步'}
-                </button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleSignOut}>
-                  <LogOut size={14} /> 登出
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form
-              onSubmit={handleSignIn}
-              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
-            >
-              <div className="grid-2">
-                <input
-                  type="email"
-                  className="input"
-                  placeholder="Email 帳號"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-                <input
-                  type="password"
-                  className="input"
-                  placeholder="密碼（至少 6 碼）"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  style={{ flex: 1 }}
-                  disabled={authBusy}
-                >
-                  登入並同步
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleSignUp}
-                  disabled={authBusy}
-                >
-                  註冊新帳號
-                </button>
-              </div>
-            </form>
           )}
         </section>
 
