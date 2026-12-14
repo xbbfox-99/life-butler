@@ -80,9 +80,20 @@ export function DailyLogsView({
   const [category, setCategory] = useState<DailyCategory>('汽機車保養');
   const [cost, setCost] = useState('');
   const [mileage, setMileage] = useState('');
+  const [enableReminder, setEnableReminder] = useState(false);
   const [nextDueDate, setNextDueDate] = useState('');
   const [tagsText, setTagsText] = useState('');
   const [notes, setNotes] = useState('');
+
+  function addMonthsToDate(baseYmd: string, months: number): string {
+    const parts = baseYmd.split('-').map(Number);
+    const d =
+      parts.length === 3 && parts.every((n) => !Number.isNaN(n))
+        ? new Date(parts[0], parts[1] - 1, parts[2])
+        : new Date();
+    d.setMonth(d.getMonth() + months);
+    return formatDateLocal(d);
+  }
 
   useEffect(() => {
     return () => {
@@ -177,6 +188,7 @@ export function DailyLogsView({
     setCategory(prefill?.category || '汽機車保養');
     setCost(prefill?.cost !== undefined ? String(prefill.cost) : '');
     setMileage(prefill?.mileage !== undefined ? String(prefill.mileage) : '');
+    setEnableReminder(Boolean(prefill?.nextDueDate));
     setNextDueDate(prefill?.nextDueDate || '');
     setTagsText(prefill?.tags?.length ? prefill.tags.join(' ') : '');
     setNotes(prefill?.notes || '');
@@ -190,6 +202,7 @@ export function DailyLogsView({
     setCategory(item.category);
     setCost(item.cost !== undefined ? String(item.cost) : '');
     setMileage(item.mileage !== undefined ? String(item.mileage) : '');
+    setEnableReminder(Boolean(item.nextDueDate));
     setNextDueDate(item.nextDueDate || '');
     setTagsText(item.tags.join(' '));
     setNotes(item.notes || '');
@@ -237,7 +250,7 @@ export function DailyLogsView({
       category,
       cost: cost !== '' ? Number(cost) : undefined,
       mileage: mileage !== '' ? Number(mileage) : undefined,
-      nextDueDate: nextDueDate || undefined,
+      nextDueDate: enableReminder && nextDueDate ? nextDueDate : undefined,
       tags: tags.length > 0 ? tags : [category],
       notes: notes.trim() || undefined,
     };
@@ -596,27 +609,86 @@ export function DailyLogsView({
                   />
                 </div>
               </div>
-              <div className="grid-2">
-                <div className="field">
-                  <label htmlFor="daily-due">下次保養／提醒日期</label>
+              <div className="field">
+                <label htmlFor="daily-tags">標籤（空白分隔）</label>
+                <input
+                  id="daily-tags"
+                  className="input"
+                  placeholder="機車 輪胎 後輪"
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                />
+              </div>
+
+              <div
+                style={{
+                  background: 'var(--surface-subtle)',
+                  borderRadius: 14,
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <label
+                  htmlFor="daily-enable-reminder"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    cursor: 'pointer',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: 'var(--ink)',
+                  }}
+                >
                   <input
-                    id="daily-due"
-                    type="date"
-                    className="input"
-                    value={nextDueDate}
-                    onChange={(e) => setNextDueDate(e.target.value)}
+                    id="daily-enable-reminder"
+                    type="checkbox"
+                    checked={enableReminder}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setEnableReminder(checked);
+                      if (checked && !nextDueDate) {
+                        setNextDueDate(addMonthsToDate(logDate, 3));
+                      }
+                    }}
+                    style={{ width: 17, height: 17, accentColor: 'var(--brand)', cursor: 'pointer' }}
                   />
-                </div>
-                <div className="field">
-                  <label htmlFor="daily-tags">標籤（空白分隔）</label>
-                  <input
-                    id="daily-tags"
-                    className="input"
-                    placeholder="機車 輪胎 後輪"
-                    value={tagsText}
-                    onChange={(e) => setTagsText(e.target.value)}
-                  />
-                </div>
+                  <Bell size={14} style={{ color: enableReminder ? 'var(--brand)' : 'var(--ink-muted)' }} />
+                  <span>設定下次保養／提醒日期</span>
+                </label>
+
+                {enableReminder && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <input
+                      id="daily-due"
+                      type="date"
+                      className="input"
+                      value={nextDueDate}
+                      onChange={(e) => setNextDueDate(e.target.value)}
+                      required
+                    />
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[
+                        { label: '+1 個月', months: 1 },
+                        { label: '+3 個月', months: 3 },
+                        { label: '+6 個月', months: 6 },
+                        { label: '+1 年', months: 12 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.months}
+                          type="button"
+                          className="chip"
+                          style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
+                          onClick={() => setNextDueDate(addMonthsToDate(logDate, preset.months))}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label htmlFor="daily-notes">詳細備註</label>
