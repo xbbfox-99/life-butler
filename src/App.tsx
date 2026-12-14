@@ -45,6 +45,7 @@ import type {
   DailyLog,
   FitnessLog,
   SearchHit,
+  ShiftSchedule,
   SyncStatus,
   TabKey,
 } from './types/butler';
@@ -179,6 +180,11 @@ export default function App() {
             window.setTimeout(() => {
               applyingRemoteRef.current = false;
             }, 100);
+          },
+          (remoteShifts) => {
+            if (!active) return;
+            setData((prev) => ({ ...prev, shiftSchedule: remoteShifts }));
+            setSyncStatus('synced');
           }
         );
       } catch (err) {
@@ -385,6 +391,17 @@ export default function App() {
     void pushUpdate(nextData, delMap);
   }
 
+  function handleUpdateShiftSchedule(nextShift: ShiftSchedule, toastMsg?: string) {
+    markUserEdited();
+    const nextData: ButlerData = {
+      ...data,
+      shiftSchedule: nextShift,
+    };
+    setData(nextData);
+    if (toastMsg) notify(toastMsg);
+    void pushUpdate(nextData);
+  }
+
   function handleJumpToRecord(hit: SearchHit) {
     setHighlightId(hit.id);
     if (hit.kind === 'calendar') setActiveTab('calendar');
@@ -483,6 +500,7 @@ export default function App() {
             onAddEvent={handleAddEvent}
             onToggleEvent={handleToggleEvent}
             onDeleteEvent={handleDeleteEvent}
+            onUpdateShiftSchedule={handleUpdateShiftSchedule}
           />
         )}
 

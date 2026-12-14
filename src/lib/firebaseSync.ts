@@ -19,12 +19,14 @@ import {
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { normalizeShiftSchedule } from './storage';
 import type {
   AppSettings,
   ButlerData,
   CalendarEvent,
   DailyLog,
   FitnessLog,
+  ShiftSchedule,
 } from '../types/butler';
 
 export interface CloudUserInfo {
@@ -288,22 +290,29 @@ export async function syncWithFirestore(
   const calRef = doc(fb.db, 'users', uid, 'state', 'calendar');
   const dailyRef = doc(fb.db, 'users', uid, 'state', 'daily');
   const fitRef = doc(fb.db, 'users', uid, 'state', 'fitness');
+  const shiftRef = doc(fb.db, 'users', uid, 'state', 'shifts');
   const prefRef = doc(fb.db, 'users', uid, 'state', 'preferences');
 
-  const [calSnap, dailySnap, fitSnap, prefSnap] = await Promise.all([
+  const [calSnap, dailySnap, fitSnap, shiftSnap, prefSnap] = await Promise.all([
     getDoc(calRef),
     getDoc(dailyRef),
     getDoc(fitRef),
+    getDoc(shiftRef),
     getDoc(prefRef),
   ]);
 
-  const cloudExists = calSnap.exists() || dailySnap.exists() || fitSnap.exists();
+  const cloudExists =
+    calSnap.exists() || dailySnap.exists() || fitSnap.exists() || shiftSnap.exists();
   const deviceEdited = hasUserEdits();
 
   const localDeleted = loadDeletedMap();
   const remoteCal = (calSnap.data() as CloudBucketDoc<CalendarEvent> | undefined) || {};
   const remoteDaily = (dailySnap.data() as CloudBucketDoc<DailyLog> | undefined) || {};
   const remoteFit = (fitSnap.data() as CloudBucketDoc<FitnessLog> | undefined) || {};
+  const remoteShift = shiftSnap.exists()
+    ? normalizeShiftSchedule(shiftSnap.data() as Partial<ShiftSchedule>)
+    : undefined;
+  const localShift = normalizeShiftSchedule(localData.shiftSchedule);
 
   const nextDeleted: DeletedMap = {
     calendar: mergeDeletedMaps(localDeleted.calendar, remoteCal.deletedIds || {}),
@@ -320,9 +329,19 @@ export async function syncWithFirestore(
       calendarEvents: remoteCal.items || [],
       dailyLogs: remoteDaily.items || [],
       fitnessLogs: remoteFit.items || [],
+      shiftSchedule: remoteShift || localShift,
     };
     markUserEdited();
   } else {
+    const chosenShift =
+      remoteShift &&
+      Object.keys(localShift.assignments).length === 0 &&
+      Object.keys(remoteShift.assignments).length > 0
+        ? remoteShift
+        : remoteShift && (remoteShift.updatedAt || '') > (localShift.updatedAt || '')
+          ? remoteShift
+          : localShift;
+
     mergedData = {
       calendarEvents: mergeByIdWithDeletes(
         localData.calendarEvents,
@@ -339,6 +358,7 @@ export async function syncWithFirestore(
         remoteFit.items || [],
         nextDeleted.fitness
       ),
+      shiftSchedule: chosenShift,
     };
 
     const now = new Date().toISOString();
@@ -365,6 +385,13 @@ export async function syncWithFirestore(
           items: mergedData.fitnessLogs,
           deletedIds: nextDeleted.fitness,
           updatedAt: now,
+        })
+      ),
+      setDoc(
+        shiftRef,
+        stripUndefined({
+          ...chosenShift,
+          updatedAt: chosenShift.updatedAt || now,
         })
       ),
     ]);
@@ -408,6 +435,7 @@ export async function pushDataToFirestore(
 
   const delMap = deleted || loadDeletedMap();
   const now = new Date().toISOString();
+  const shiftData = normalizeShiftSchedule(data.shiftSchedule);
 
   await Promise.all([
     setDoc(
@@ -432,6 +460,13 @@ export async function pushDataToFirestore(
         items: data.fitnessLogs,
         deletedIds: delMap.fitness,
         updatedAt: now,
+      })
+    ),
+    setDoc(
+      doc(fb.db, 'users', uid, 'state', 'shifts'),
+      stripUndefined({
+        ...shiftData,
+        updatedAt: shiftData.updatedAt || now,
       })
     ),
   ]);
@@ -479,7 +514,8 @@ export function subscribeCloudData(
     items: CalendarEvent[] | DailyLog[] | FitnessLog[],
     deletedIds: Record<string, string>
   ) => void,
-  onRemotePrefs: (prefs: Partial<AppSettings>) => void
+  onRemotePrefs: (prefs: Partial<AppSettings>) => void,
+  onRemoteShifts?: (shiftSchedule: ShiftSchedule) => void
 ): () => void {
   const fb = ensureFirebase();
   if (!fb) return () => {};
@@ -509,6 +545,15 @@ export function subscribeCloudData(
       onRemoteBucket('fitness', d.items || [], d.deletedIds || {});
     })
   );
+
+  if (onRemoteShifts) {
+    unsubs.push(
+      onSnapshot(doc(fb.db, 'users', uid, 'state', 'shifts'), (snap) => {
+        if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+        onRemoteShifts(normalizeShiftSchedule(snap.data() as Partial<ShiftSchedule>));
+      })
+    );
+  }
 
   unsubs.push(
     onSnapshot(doc(fb.db, 'users', uid, 'state', 'preferences'), (snap) => {

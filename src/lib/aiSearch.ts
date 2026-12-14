@@ -260,6 +260,112 @@ export function answerLocally(
   const todayStr = formatDateLocal(new Date());
   const currentMonth = todayStr.slice(0, 7);
 
+  // 0. Shift schedule query (班表 / 上什麼班 / 休假 / 早班 / 晚班 / 中班 / 日班)
+  if (/(班表|上什麼班|上甚麼班|什麼班|甚麼班|值班|休假|排休|早班|中班|晚班|日班|大夜|小夜)/.test(q)) {
+    const sched = data.shiftSchedule;
+    const assign = sched?.assignments || {};
+    const typeMap = new Map((sched?.shiftTypes || []).map((t) => [t.id, t]));
+    const allDates = Object.keys(assign).sort();
+
+    if (allDates.length === 0) {
+      return {
+        answer: '目前還沒有排班紀錄，可以先到「行事曆 → 班表行事曆」點「排班／循環設定」建立循環班表喔！',
+        sources: [],
+      };
+    }
+
+    // Specific date query (今天 / 明天 / 後天 / YYYY-MM-DD / MM/DD / M月D日)
+    let targetYmd: string | null = null;
+    const now = new Date();
+    if (/今天|今日/.test(q)) {
+      targetYmd = todayStr;
+    } else if (/明天|明日/.test(q)) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + 1);
+      targetYmd = formatDateLocal(d);
+    } else if (/後天/.test(q)) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + 2);
+      targetYmd = formatDateLocal(d);
+    } else {
+      const fullM = q.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+      const shortM = q.match(/(\d{1,2})[/月.-](\d{1,2})[日號]?/);
+      if (fullM) {
+        targetYmd = `${fullM[1]}-${fullM[2].padStart(2, '0')}-${fullM[3].padStart(2, '0')}`;
+      } else if (shortM) {
+        targetYmd = `${now.getFullYear()}-${shortM[1].padStart(2, '0')}-${shortM[2].padStart(2, '0')}`;
+      }
+    }
+
+    if (targetYmd) {
+      const sid = assign[targetYmd];
+      const st = sid ? typeMap.get(sid) : undefined;
+      if (!st) {
+        return {
+          answer: `${targetYmd}（${formatRelativeDays(targetYmd)}）目前尚未排班。`,
+          sources: [],
+        };
+      }
+      return {
+        answer: `${targetYmd}（${formatRelativeDays(targetYmd)}）的班別是：**${st.name}（${st.label}）**${st.timeRange ? `，時段 ${st.timeRange}` : ''}。`,
+        sources: [
+          {
+            kind: 'calendar',
+            id: `shift-${targetYmd}`,
+            date: targetYmd,
+            title: `班表：${st.name}（${st.label}）`,
+            subtitle: st.timeRange || (st.isOff ? '休假日' : '排班日'),
+            score: 100,
+            badge: '班表',
+          },
+        ],
+      };
+    }
+
+    // Off-day / rest query or monthly summary
+    const isNextMonth = /下個月|下月/.test(q);
+    const refMonthDate = new Date(now.getFullYear(), now.getMonth() + (isNextMonth ? 1 : 0), 1);
+    const targetMonth = `${refMonthDate.getFullYear()}-${String(refMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+    if (/(休假|排休|哪幾天休|休幾天)/.test(q)) {
+      const offDates = allDates.filter((d) => {
+        if (!d.startsWith(targetMonth)) return false;
+        const st = typeMap.get(assign[d]);
+        return Boolean(st?.isOff);
+      });
+      if (offDates.length === 0) {
+        return {
+          answer: `${targetMonth} 目前沒有標記為休假／國假的排班日期。`,
+          sources: [],
+        };
+      }
+      const listStr = offDates
+        .map((d) => `${d.slice(5)}（${typeMap.get(assign[d])?.label || '休'}）`)
+        .join('、');
+      return {
+        answer: `${targetMonth} 共有 ${offDates.length} 天休假：\n${listStr}`,
+        sources: [],
+      };
+    }
+
+    // Default: show next 7 upcoming scheduled days
+    const upcomingShifts = allDates.filter((d) => d >= todayStr).slice(0, 7);
+    if (upcomingShifts.length > 0) {
+      const lines = ['你接下來 7 天的班表：'];
+      for (const d of upcomingShifts) {
+        const st = typeMap.get(assign[d]);
+        if (!st) continue;
+        lines.push(
+          `• ${d}（${formatRelativeDays(d)}）：${st.name}（${st.label}）${st.timeRange ? ` · ${st.timeRange}` : ''}`
+        );
+      }
+      return {
+        answer: lines.join('\n'),
+        sources: [],
+      };
+    }
+  }
+
   // 1. Upcoming schedule / calendar query
   if (/(行程|待辦|要幹嘛|要做什麼|提醒|明天|這週|這周|接下來)/.test(q)) {
     const upcoming = data.calendarEvents

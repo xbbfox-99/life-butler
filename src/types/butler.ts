@@ -64,10 +64,27 @@ export interface FitnessLog {
   updatedAt: string;
 }
 
+export interface ShiftType {
+  id: string;
+  label: string;
+  name: string;
+  color: string;
+  textColor?: string;
+  timeRange?: string;
+  isOff?: boolean;
+}
+
+export interface ShiftSchedule {
+  shiftTypes: ShiftType[];
+  assignments: Record<string, string>; // YYYY-MM-DD -> ShiftType.id
+  updatedAt?: string;
+}
+
 export interface ButlerData {
   calendarEvents: CalendarEvent[];
   dailyLogs: DailyLog[];
   fitnessLogs: FitnessLog[];
+  shiftSchedule?: ShiftSchedule;
 }
 
 export type AiProvider = 'local' | 'gemini' | 'openai';

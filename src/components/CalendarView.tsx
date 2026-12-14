@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -8,16 +9,20 @@ import {
   Dumbbell,
   MapPin,
   Plus,
+  Repeat,
   Trash2,
   X,
 } from 'lucide-react';
 import { formatDateLocal } from '../data/seedData';
 import { formatRelativeDays } from '../lib/aiSearch';
+import { normalizeShiftSchedule } from '../lib/storage';
 import type {
   ButlerData,
   CalendarCategory,
   CalendarEvent,
+  ShiftSchedule,
 } from '../types/butler';
+import { ShiftCalendarView } from './ShiftCalendarView';
 
 interface CalendarViewProps {
   data: ButlerData;
@@ -25,6 +30,7 @@ interface CalendarViewProps {
   onAddEvent: (event: Omit<CalendarEvent, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onToggleEvent: (id: string) => void;
   onDeleteEvent: (id: string) => void;
+  onUpdateShiftSchedule: (next: ShiftSchedule, toastMsg?: string) => void;
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -36,14 +42,29 @@ export function CalendarView({
   onAddEvent,
   onToggleEvent,
   onDeleteEvent,
+  onUpdateShiftSchedule,
 }: CalendarViewProps) {
   const todayStr = formatDateLocal(new Date());
+  const [calMode, setCalMode] = useState<'life' | 'shift'>('life');
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [viewMonth, setViewMonth] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
   const [showAddSheet, setShowAddSheet] = useState(false);
+
+  const shiftSchedule = useMemo(
+    () => normalizeShiftSchedule(data.shiftSchedule),
+    [data.shiftSchedule]
+  );
+
+  const shiftTypeMap = useMemo(() => {
+    const m = new Map<string, { label: string; name: string; color: string; textColor?: string; timeRange?: string }>();
+    for (const st of shiftSchedule.shiftTypes) m.set(st.id, st);
+    return m;
+  }, [shiftSchedule.shiftTypes]);
+
+  const selectedDayShift = shiftTypeMap.get(shiftSchedule.assignments[selectedDate] || '');
 
   // Add Event form state
   const [title, setTitle] = useState('');
@@ -181,7 +202,38 @@ export function CalendarView({
 
   return (
     <>
-      <section className="card" aria-label="月曆視圖">
+      <div className="cal-mode-switch" role="tablist" aria-label="行事曆模式切換">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={calMode === 'life'}
+          className={`cal-mode-btn ${calMode === 'life' ? 'active' : ''}`}
+          onClick={() => setCalMode('life')}
+        >
+          <CalendarDays size={15} /> 生活行事曆
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={calMode === 'shift'}
+          className={`cal-mode-btn ${calMode === 'shift' ? 'active' : ''}`}
+          onClick={() => setCalMode('shift')}
+        >
+          <Repeat size={15} /> 班表行事曆
+        </button>
+      </div>
+
+      {calMode === 'shift' ? (
+        <ShiftCalendarView
+          schedule={shiftSchedule}
+          calendarEvents={data.calendarEvents}
+          viewMonth={viewMonth}
+          onViewMonthChange={setViewMonth}
+          onUpdateSchedule={onUpdateShiftSchedule}
+        />
+      ) : (
+        <>
+          <section className="card" aria-label="月曆視圖">
         <div className="cal-nav">
           <button
             type="button"
@@ -286,8 +338,25 @@ export function CalendarView({
       <section aria-label="選定日期紀錄">
         <div className="section-header">
           <div>
-            <h2 className="section-title">
-              {selectedDate}（{formatRelativeDays(selectedDate)}）
+            <h2 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>
+                {selectedDate}（{formatRelativeDays(selectedDate)}）
+              </span>
+              {selectedDayShift && (
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    padding: '2px 9px',
+                    borderRadius: 999,
+                    background: selectedDayShift.color,
+                    color: selectedDayShift.textColor || '#111827',
+                  }}
+                >
+                  班別：{selectedDayShift.name}
+                  {selectedDayShift.timeRange ? ` ${selectedDayShift.timeRange}` : ''}
+                </span>
+              )}
             </h2>
           </div>
           <button
@@ -515,6 +584,8 @@ export function CalendarView({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </>
   );

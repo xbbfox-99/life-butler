@@ -1,8 +1,29 @@
 import { createSeedData } from '../data/seedData';
-import type { AppSettings, ButlerData } from '../types/butler';
+import type { AppSettings, ButlerData, ShiftSchedule, ShiftType } from '../types/butler';
 
 const DATA_KEY = 'lifebutler_data_v1';
 const SETTINGS_KEY = 'lifebutler_settings_v1';
+
+export const DEFAULT_SHIFT_TYPES: ShiftType[] = [
+  { id: 'shift-day', label: '日', name: '日班', color: '#F59B6E', textColor: '#FFFFFF', timeRange: '08:00-16:00' },
+  { id: 'shift-early', label: '早', name: '早班', color: '#FDE68A', textColor: '#713F12', timeRange: '07:00-15:00' },
+  { id: 'shift-mid', label: '中', name: '中班', color: '#F48FB1', textColor: '#FFFFFF', timeRange: '15:00-23:00' },
+  { id: 'shift-off', label: '休', name: '休假', color: '#C8E6C9', textColor: '#14532D', isOff: true },
+  { id: 'shift-night', label: '晚', name: '晚班', color: '#6ECAD4', textColor: '#083344', timeRange: '23:00-07:00' },
+  { id: 'shift-holiday', label: '國假', name: '國定假日', color: '#5DBE7E', textColor: '#FFFFFF', isOff: true },
+];
+
+export function normalizeShiftSchedule(raw?: Partial<ShiftSchedule>): ShiftSchedule {
+  return {
+    shiftTypes:
+      Array.isArray(raw?.shiftTypes) && raw.shiftTypes.length > 0
+        ? raw.shiftTypes
+        : DEFAULT_SHIFT_TYPES,
+    assignments:
+      raw?.assignments && typeof raw.assignments === 'object' ? { ...raw.assignments } : {},
+    updatedAt: raw?.updatedAt || new Date().toISOString(),
+  };
+}
 
 export function generateId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -14,6 +35,7 @@ export function loadLocalData(): ButlerData {
     const raw = localStorage.getItem(DATA_KEY);
     if (!raw) {
       const seed = createSeedData();
+      seed.shiftSchedule = normalizeShiftSchedule();
       saveLocalData(seed);
       return seed;
     }
@@ -22,9 +44,12 @@ export function loadLocalData(): ButlerData {
       calendarEvents: Array.isArray(parsed.calendarEvents) ? parsed.calendarEvents : [],
       dailyLogs: Array.isArray(parsed.dailyLogs) ? parsed.dailyLogs : [],
       fitnessLogs: Array.isArray(parsed.fitnessLogs) ? parsed.fitnessLogs : [],
+      shiftSchedule: normalizeShiftSchedule(parsed.shiftSchedule),
     };
   } catch {
-    return createSeedData();
+    const seed = createSeedData();
+    seed.shiftSchedule = normalizeShiftSchedule();
+    return seed;
   }
 }
 
@@ -107,5 +132,6 @@ export function parseImportedJson(text: string): ButlerData {
     calendarEvents: root.calendarEvents,
     dailyLogs: root.dailyLogs,
     fitnessLogs: root.fitnessLogs,
+    shiftSchedule: normalizeShiftSchedule(root.shiftSchedule),
   };
 }
