@@ -379,6 +379,26 @@ export default function App() {
     }
   }
 
+  function handleUpdateWorkout(
+    id: string,
+    patch: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>
+  ) {
+    markUserEdited();
+    const now = new Date().toISOString();
+    const nextData: ButlerData = {
+      ...data,
+      fitnessLogs: data.fitnessLogs.map((f) =>
+        f.id === id ? { ...f, ...patch, updatedAt: now } : f
+      ),
+    };
+    setData(nextData);
+    notify(`已更新運動紀錄：${patch.title}`);
+    void pushUpdate(nextData);
+    if (cloudUser) {
+      void pushPreferencesToFirestore(cloudUser.uid, settings).catch(() => {});
+    }
+  }
+
   function handleDeleteWorkout(id: string) {
     markUserEdited();
     const delMap = recordDeletion('fitness', id);
@@ -519,6 +539,7 @@ export default function App() {
             logs={data.fitnessLogs}
             highlightId={highlightId}
             onAddWorkout={handleAddWorkout}
+            onUpdateWorkout={handleUpdateWorkout}
             onDeleteWorkout={handleDeleteWorkout}
           />
         )}

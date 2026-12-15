@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calculator, Check, Plus, Search, Trash2, X } from 'lucide-react';
+import { Calculator, Check, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   formatExerciseWeight,
   getAllExercises,
@@ -30,6 +30,7 @@ interface FitnessViewProps {
   logs: FitnessLog[];
   highlightId: string | null;
   onAddWorkout: (log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  onUpdateWorkout: (id: string, log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onDeleteWorkout: (id: string) => void;
 }
 
@@ -143,6 +144,7 @@ export function FitnessView({
   logs,
   highlightId,
   onAddWorkout,
+  onUpdateWorkout,
   onDeleteWorkout,
 }: FitnessViewProps) {
   const [subTab, setSubTab] = useState<'cardio' | 'strength' | 'guide'>('strength');
@@ -165,7 +167,9 @@ export function FitnessView({
     loadCustomCardioTypes()
   );
   const [showAddSheet, setShowAddSheet] = useState(false);
+  const [editingStrengthId, setEditingStrengthId] = useState<string | null>(null);
   const [showCardioSheet, setShowCardioSheet] = useState(false);
+  const [editingCardioId, setEditingCardioId] = useState<string | null>(null);
 
   // Strength workout form state
   const [title, setTitle] = useState('');
@@ -313,6 +317,7 @@ export function FitnessView({
 
   function openAddWithSuggestion(sug: ExerciseSuggestion) {
     setDetailExercise(null);
+    setEditingStrengthId(null);
     setTitle(`${sug.focusArea}訓練`);
     setExercises([
       {
@@ -519,6 +524,113 @@ export function FitnessView({
     setExercises((prev) => prev.filter((_, i) => i !== idx));
   }
 
+  function openNewStrengthSheet() {
+    setEditingStrengthId(null);
+    setTitle('');
+    setWorkoutDate(formatDateLocal(new Date()));
+    setDurationMin('55');
+    setBodyWeightKg('');
+    setNotes('');
+    setExercises([
+      {
+        area: '胸',
+        name: '槓鈴臥推',
+        unit: 'kg',
+        targetMuscle: '胸大肌',
+        setRows: makeDefaultSetRows(60, 10, 3, 'kg'),
+      },
+    ]);
+    setShowAddSheet(true);
+  }
+
+  function openEditStrengthSheet(log: FitnessLog) {
+    setEditingStrengthId(log.id);
+    setTitle(log.title);
+    setWorkoutDate(log.workoutDate);
+    setDurationMin(String(log.durationMin || 45));
+    setBodyWeightKg(typeof log.bodyWeightKg === 'number' ? String(log.bodyWeightKg) : '');
+    setNotes(log.notes || '');
+
+    const fallbackArea: FocusArea = ROW_AREAS.includes(log.focusArea) ? log.focusArea : '全身';
+    const mapped: DraftExercise[] =
+      log.exercises.length > 0
+        ? log.exercises.map((ex) => {
+            const matched = allExercises.find((e) => e.name === ex.name);
+            const area: FocusArea =
+              matched && ROW_AREAS.includes(matched.focusArea) ? matched.focusArea : fallbackArea;
+            const defaultUnit: WeightUnit = ex.unit || 'kg';
+            let setRows: DraftSetRow[];
+            if (ex.setDetails && ex.setDetails.length > 0) {
+              setRows = ex.setDetails.map((s) => ({
+                weight: s.inputWeight > 0 ? String(s.inputWeight) : '',
+                unit: s.unit || defaultUnit,
+                reps: String(s.reps || 0),
+              }));
+            } else {
+              const rawWeight =
+                typeof ex.inputWeight === 'number'
+                  ? ex.inputWeight
+                  : ex.weightKg > 0
+                    ? ex.weightKg
+                    : 0;
+              setRows = makeDefaultSetRows(rawWeight, ex.reps || 10, ex.sets || 3, defaultUnit);
+            }
+            return {
+              area,
+              name: ex.name,
+              unit: defaultUnit,
+              targetMuscle: ex.targetMuscle || matched?.subMuscle || '',
+              setRows,
+            };
+          })
+        : [
+            {
+              area: fallbackArea,
+              name: '槓鈴臥推',
+              unit: 'kg',
+              targetMuscle: '',
+              setRows: makeDefaultSetRows(60, 10, 3, 'kg'),
+            },
+          ];
+
+    setExercises(mapped);
+    setShowAddSheet(true);
+  }
+
+  function openNewCardioSheet() {
+    setEditingCardioId(null);
+    setCardioSport('跑步');
+    setCardioAddingCustom(false);
+    setCardioCustomSport('');
+    setCardioDate(formatDateLocal(new Date()));
+    setCardioDuration('35');
+    setCardioDistance('');
+    setCardioCalories('');
+    setCardioTitle('');
+    setCardioBw('');
+    setCardioNotes('');
+    setShowCardioSheet(true);
+  }
+
+  function openEditCardioSheet(log: FitnessLog) {
+    const meta = getCardioMeta(log);
+    setEditingCardioId(log.id);
+    if (!allCardioOptions.includes(meta.sport)) {
+      setCustomCardioTypes(saveCustomCardioType(meta.sport));
+    }
+    setCardioSport(meta.sport);
+    setCardioAddingCustom(false);
+    setCardioCustomSport('');
+    setCardioDate(log.workoutDate);
+    setCardioDuration(String(log.durationMin || 30));
+    setCardioDistance(meta.distanceKm !== undefined ? String(meta.distanceKm) : '');
+    setCardioCalories(meta.calories !== undefined ? String(meta.calories) : '');
+    setCardioTitle(log.title);
+    setCardioBw(typeof log.bodyWeightKg === 'number' ? String(log.bodyWeightKg) : '');
+    setCardioNotes(log.notes || '');
+    setShowCardioSheet(true);
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const validRows = exercises.filter((ex) => ex.name.trim().length > 0 && !ex.addingCustom);
@@ -567,7 +679,7 @@ export function FitnessView({
         ? `${uniqueAreas.slice(0, 2).join('・')}訓練`
         : `${primaryArea}訓練（${validExercises[0].name}）`;
 
-    onAddWorkout({
+    const payload: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'> = {
       title: title.trim() || autoTitle,
       workoutDate,
       focusArea: primaryArea,
@@ -575,7 +687,14 @@ export function FitnessView({
       bodyWeightKg: bodyWeightKg ? Number(bodyWeightKg) : undefined,
       exercises: validExercises,
       notes: notes.trim() || undefined,
-    });
+    };
+
+    if (editingStrengthId) {
+      onUpdateWorkout(editingStrengthId, payload);
+    } else {
+      onAddWorkout(payload);
+    }
+    setEditingStrengthId(null);
     setTitle('');
     setNotes('');
     setShowAddSheet(false);
@@ -608,7 +727,7 @@ export function FitnessView({
     const calNum = cardioCalories ? Number(cardioCalories) : 0;
     const autoTitle = distNum > 0 ? `${sportName} ${distNum} km` : sportName;
 
-    onAddWorkout({
+    const payload: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'> = {
       title: cardioTitle.trim() || autoTitle,
       workoutDate: cardioDate,
       focusArea: '有氧',
@@ -630,7 +749,14 @@ export function FitnessView({
         },
       ],
       notes: cardioNotes.trim() || undefined,
-    });
+    };
+
+    if (editingCardioId) {
+      onUpdateWorkout(editingCardioId, payload);
+    } else {
+      onAddWorkout(payload);
+    }
+    setEditingCardioId(null);
     setCardioTitle('');
     setCardioDistance('');
     setCardioCalories('');
@@ -673,7 +799,7 @@ export function FitnessView({
           className="btn btn-primary btn-sm"
           style={{ flexShrink: 0 }}
           onClick={() =>
-            subTab === 'cardio' ? setShowCardioSheet(true) : setShowAddSheet(true)
+            subTab === 'cardio' ? openNewCardioSheet() : openNewStrengthSheet()
           }
         >
           <Plus size={14} /> {subTab === 'cardio' ? '記錄有氧' : '記錄重訓'}
@@ -829,15 +955,28 @@ export function FitnessView({
                         </div>
                         <h3 className="record-title">{log.title}</h3>
                       </div>
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ border: 'none', padding: 4 }}
-                        onClick={() => onDeleteWorkout(log.id)}
-                        aria-label="刪除有氧紀錄"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ border: 'none', padding: 6, borderRadius: 8 }}
+                          onClick={() => openEditCardioSheet(log)}
+                          aria-label="編輯有氧紀錄"
+                          title="編輯"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ border: 'none', padding: 6, borderRadius: 8, color: 'var(--danger)' }}
+                          onClick={() => onDeleteWorkout(log.id)}
+                          aria-label="刪除有氧紀錄"
+                          title="刪除"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
 
                     {(meta.distanceKm || meta.paceLabel || meta.calories) && (
@@ -914,15 +1053,28 @@ export function FitnessView({
                         </div>
                         <h3 className="record-title">{log.title}</h3>
                       </div>
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        style={{ border: 'none', padding: 4 }}
-                        onClick={() => onDeleteWorkout(log.id)}
-                        aria-label="刪除重訓紀錄"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ border: 'none', padding: 6, borderRadius: 8 }}
+                          onClick={() => openEditStrengthSheet(log)}
+                          aria-label="編輯重訓紀錄"
+                          title="編輯"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ border: 'none', padding: 6, borderRadius: 8, color: 'var(--danger)' }}
+                          onClick={() => onDeleteWorkout(log.id)}
+                          aria-label="刪除重訓紀錄"
+                          title="刪除"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
 
                     {log.exercises.length > 0 && (
@@ -1109,11 +1261,14 @@ export function FitnessView({
         <div className="sheet-backdrop" onClick={() => setShowAddSheet(false)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
-              <h3 className="sheet-title">記錄重訓</h3>
+              <h3 className="sheet-title">{editingStrengthId ? '編輯重訓紀錄' : '記錄重訓'}</h3>
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setShowAddSheet(false)}
+                onClick={() => {
+                  setShowAddSheet(false);
+                  setEditingStrengthId(null);
+                }}
                 aria-label="關閉"
               >
                 <X size={17} />
@@ -1488,24 +1643,48 @@ export function FitnessView({
                 />
               </div>
 
-              <button type="submit" className="btn btn-primary">
-                儲存紀錄
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editingStrengthId && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      onDeleteWorkout(editingStrengthId);
+                      setShowAddSheet(false);
+                      setEditingStrengthId(null);
+                    }}
+                  >
+                    刪除
+                  </button>
+                )}
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                  {editingStrengthId ? '儲存變更' : '儲存紀錄'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Add Cardio Workout Sheet */}
+      {/* Add / Edit Cardio Workout Sheet */}
       {showCardioSheet && (
-        <div className="sheet-backdrop" onClick={() => setShowCardioSheet(false)}>
+        <div
+          className="sheet-backdrop"
+          onClick={() => {
+            setShowCardioSheet(false);
+            setEditingCardioId(null);
+          }}
+        >
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
-              <h3 className="sheet-title">記錄有氧運動</h3>
+              <h3 className="sheet-title">{editingCardioId ? '編輯有氧紀錄' : '記錄有氧運動'}</h3>
               <button
                 type="button"
                 className="icon-btn"
-                onClick={() => setShowCardioSheet(false)}
+                onClick={() => {
+                  setShowCardioSheet(false);
+                  setEditingCardioId(null);
+                }}
                 aria-label="關閉"
               >
                 <X size={17} />
@@ -1657,9 +1836,24 @@ export function FitnessView({
                 />
               </div>
 
-              <button type="submit" className="btn btn-primary">
-                儲存有氧紀錄
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editingCardioId && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => {
+                      onDeleteWorkout(editingCardioId);
+                      setShowCardioSheet(false);
+                      setEditingCardioId(null);
+                    }}
+                  >
+                    刪除
+                  </button>
+                )}
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                  {editingCardioId ? '儲存變更' : '儲存有氧紀錄'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
