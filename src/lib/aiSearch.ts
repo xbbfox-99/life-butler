@@ -938,7 +938,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   // Match multiple item+price pairs with explicit currency unit (元/塊/NT/$)
   // Allows multi-word alphanumeric product suffixes (e.g. "pixel11 pro", "iPhone 16 Pro") while keeping CJK store prefixes separate.
   const itemWithUnitRe =
-    /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9\-/（）()]{0,16}?(?:\s+[A-Za-z0-9][A-Za-z0-9\-/]{0,10}){0,3})\s*(?:(?:NT\$|\$|＄)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\s*(?:元|塊))?|(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:元|塊|nt\b))/gi;
+    /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9\-/（）()]{0,16}?(?:\s+(?!\d+(?:,\d{3})*\s*(?:元|塊|nt\b))[A-Za-z0-9][A-Za-z0-9\-/]{0,10}){0,3})\s*(?:(?:NT\$|\$|＄)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\s*(?:元|塊))?|(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:元|塊|nt\b))/gi;
 
   const unitMatches = Array.from(text.matchAll(itemWithUnitRe));
   const candidateItems: { full: string; name: string; amount: number }[] = [];
