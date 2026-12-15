@@ -42,7 +42,8 @@ export type WeightUnit = 'kg' | 'lb';
 
 export interface SingleSetRecord {
   weightKg: number; // Normalized kg for volume & charts
-  inputWeight: number; // Raw weight entered in exercise's unit
+  inputWeight: number; // Raw weight entered in this set's unit
+  unit?: WeightUnit; // Optional per-set unit (falls back to ExerciseSet.unit)
   reps: number;
 }
 

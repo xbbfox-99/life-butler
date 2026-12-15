@@ -41,18 +41,21 @@ export function getExerciseTopSet(ex: ExerciseSet): {
   reps: number;
   totalSets: number;
 } {
-  const unit: WeightUnit = ex.unit || 'kg';
+  const defaultUnit: WeightUnit = ex.unit || 'kg';
   if (ex.setDetails && ex.setDetails.length > 0) {
     const best = ex.setDetails.reduce((top, cur) => {
-      const topKg = top.weightKg > 0 ? top.weightKg : toKg(top.inputWeight, unit);
-      const curKg = cur.weightKg > 0 ? cur.weightKg : toKg(cur.inputWeight, unit);
+      const topUnit = top.unit || defaultUnit;
+      const curUnit = cur.unit || defaultUnit;
+      const topKg = top.weightKg > 0 ? top.weightKg : toKg(top.inputWeight, topUnit);
+      const curKg = cur.weightKg > 0 ? cur.weightKg : toKg(cur.inputWeight, curUnit);
       if (curKg !== topKg) return curKg > topKg ? cur : top;
       return cur.reps > top.reps ? cur : top;
     }, ex.setDetails[0]);
-    const kg = best.weightKg > 0 ? best.weightKg : toKg(best.inputWeight, unit);
+    const bestUnit = best.unit || defaultUnit;
+    const kg = best.weightKg > 0 ? best.weightKg : toKg(best.inputWeight, bestUnit);
     return {
       value: best.inputWeight,
-      unit,
+      unit: bestUnit,
       kg,
       reps: best.reps,
       totalSets: ex.setDetails.length,
@@ -61,11 +64,11 @@ export function getExerciseTopSet(ex: ExerciseSet): {
   const raw =
     typeof ex.inputWeight === 'number'
       ? ex.inputWeight
-      : unit === 'lb'
+      : defaultUnit === 'lb'
         ? fromKg(ex.weightKg, 'lb')
         : ex.weightKg;
-  const kg = ex.weightKg > 0 ? ex.weightKg : toKg(raw, unit);
-  return { value: raw, unit, kg, reps: ex.reps, totalSets: ex.sets };
+  const kg = ex.weightKg > 0 ? ex.weightKg : toKg(raw, defaultUnit);
+  return { value: raw, unit: defaultUnit, kg, reps: ex.reps, totalSets: ex.sets };
 }
 
 export function getDisplayWeight(ex: ExerciseSet): {
@@ -78,10 +81,11 @@ export function getDisplayWeight(ex: ExerciseSet): {
 }
 
 export function getExerciseVolumeKg(ex: ExerciseSet): number {
-  const unit: WeightUnit = ex.unit || 'kg';
+  const defaultUnit: WeightUnit = ex.unit || 'kg';
   if (ex.setDetails && ex.setDetails.length > 0) {
     return ex.setDetails.reduce((sum, s) => {
-      const kg = s.weightKg > 0 ? s.weightKg : toKg(s.inputWeight, unit);
+      const sUnit = s.unit || defaultUnit;
+      const kg = s.weightKg > 0 ? s.weightKg : toKg(s.inputWeight, sUnit);
       return sum + kg * s.reps;
     }, 0);
   }

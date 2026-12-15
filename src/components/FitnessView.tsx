@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Plus, Search, Trash2, X } from 'lucide-react';
+import { Calculator, Check, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   formatExerciseWeight,
   getAllExercises,
@@ -20,6 +20,7 @@ import type {
   SingleSetRecord,
   WeightUnit,
 } from '../types/butler';
+import { BarbellMixCalculator } from './BarbellMixCalculator';
 import { ExerciseIllustration } from './ExerciseIllustration';
 import { FitnessCharts } from './FitnessCharts';
 import { MuscleDiagram } from './MuscleDiagram';
@@ -90,6 +91,7 @@ const ADD_CUSTOM_VALUE = '__ADD_CUSTOM__';
 
 interface DraftSetRow {
   weight: string;
+  unit: WeightUnit;
   reps: string;
 }
 
@@ -99,14 +101,21 @@ interface DraftExercise {
   unit: WeightUnit;
   targetMuscle: string;
   setRows: DraftSetRow[];
+  showCalc?: boolean;
   addingCustom?: boolean;
   customDraftName?: string;
 }
 
-function makeDefaultSetRows(weight: number, reps: number, count: number): DraftSetRow[] {
+function makeDefaultSetRows(
+  weight: number,
+  reps: number,
+  count: number,
+  unit: WeightUnit = 'kg'
+): DraftSetRow[] {
   const safeCount = Math.max(1, Math.min(8, count || 3));
   return Array.from({ length: safeCount }, () => ({
     weight: weight > 0 ? String(weight) : '',
+    unit,
     reps: String(reps || 10),
   }));
 }
@@ -311,7 +320,12 @@ export function FitnessView({
         name: sug.name,
         unit: sug.defaultUnit,
         targetMuscle: sug.subMuscle,
-        setRows: makeDefaultSetRows(sug.defaultWeight, sug.defaultReps, sug.defaultSets),
+        setRows: makeDefaultSetRows(
+          sug.defaultWeight,
+          sug.defaultReps,
+          sug.defaultSets,
+          sug.defaultUnit
+        ),
       },
     ]);
     setShowAddSheet(true);
@@ -330,7 +344,12 @@ export function FitnessView({
               unit: first ? first.defaultUnit : item.unit,
               targetMuscle: first ? first.subMuscle : '',
               setRows: first
-                ? makeDefaultSetRows(first.defaultWeight, first.defaultReps, first.defaultSets)
+                ? makeDefaultSetRows(
+                    first.defaultWeight,
+                    first.defaultReps,
+                    first.defaultSets,
+                    first.defaultUnit
+                  )
                 : item.setRows,
               addingCustom: false,
             }
@@ -358,7 +377,12 @@ export function FitnessView({
               unit: found ? found.defaultUnit : item.unit,
               targetMuscle: found ? found.subMuscle : item.targetMuscle,
               setRows: found
-                ? makeDefaultSetRows(found.defaultWeight, found.defaultReps, found.defaultSets)
+                ? makeDefaultSetRows(
+                    found.defaultWeight,
+                    found.defaultReps,
+                    found.defaultSets,
+                    found.defaultUnit
+                  )
                 : item.setRows,
               addingCustom: false,
             }
@@ -392,6 +416,41 @@ export function FitnessView({
     setExercises((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   }
 
+  function setExerciseUnitAll(exIdx: number, nextUnit: WeightUnit) {
+    setExercises((prev) =>
+      prev.map((item, i) =>
+        i === exIdx
+          ? {
+              ...item,
+              unit: nextUnit,
+              setRows: item.setRows.map((s) => ({ ...s, unit: nextUnit })),
+            }
+          : item
+      )
+    );
+  }
+
+  function applyCalcToExercise(
+    exIdx: number,
+    targetSetIdx: number | 'all',
+    weight: number,
+    unit: WeightUnit
+  ) {
+    setExercises((prev) =>
+      prev.map((item, i) => {
+        if (i !== exIdx) return item;
+        const wStr = String(weight);
+        return {
+          ...item,
+          unit: targetSetIdx === 'all' ? unit : item.unit,
+          setRows: item.setRows.map((s, si) =>
+            targetSetIdx === 'all' || si === targetSetIdx ? { ...s, weight: wStr, unit } : s
+          ),
+        };
+      })
+    );
+  }
+
   function updateSetRow(exIdx: number, setIdx: number, patch: Partial<DraftSetRow>) {
     setExercises((prev) =>
       prev.map((item, i) =>
@@ -409,10 +468,14 @@ export function FitnessView({
     setExercises((prev) =>
       prev.map((item, i) => {
         if (i !== exIdx) return item;
-        const last = item.setRows[item.setRows.length - 1] || { weight: '20', reps: '10' };
+        const last = item.setRows[item.setRows.length - 1] || {
+          weight: '20',
+          unit: item.unit,
+          reps: '10',
+        };
         return {
           ...item,
-          setRows: [...item.setRows, { weight: last.weight, reps: last.reps }],
+          setRows: [...item.setRows, { weight: last.weight, unit: last.unit, reps: last.reps }],
         };
       })
     );
@@ -434,17 +497,19 @@ export function FitnessView({
     const lastArea: FocusArea = exercises[exercises.length - 1]?.area || '胸';
     const opts = getExercisesForArea(lastArea);
     const defaultEx = opts[0] || allExercises[0];
+    const u: WeightUnit = defaultEx?.defaultUnit || 'kg';
     setExercises((prev) => [
       ...prev,
       {
         area: lastArea,
         name: defaultEx?.name || '',
-        unit: defaultEx?.defaultUnit || 'kg',
+        unit: u,
         targetMuscle: defaultEx?.subMuscle || '',
         setRows: makeDefaultSetRows(
           defaultEx?.defaultWeight || 20,
           defaultEx?.defaultReps || 10,
-          defaultEx?.defaultSets || 3
+          defaultEx?.defaultSets || 3,
+          u
         ),
       },
     ]);
@@ -466,14 +531,17 @@ export function FitnessView({
           const r = Number(row.reps) || 0;
           return {
             inputWeight: w,
-            weightKg: toKg(w, ex.unit),
+            unit: row.unit,
+            weightKg: toKg(w, row.unit),
             reps: r,
           };
         })
         .filter((s) => s.inputWeight > 0 || s.reps > 0);
 
       const safeSets: SingleSetRecord[] =
-        setDetails.length > 0 ? setDetails : [{ inputWeight: 0, weightKg: 0, reps: 10 }];
+        setDetails.length > 0
+          ? setDetails
+          : [{ inputWeight: 0, unit: ex.unit, weightKg: 0, reps: 10 }];
 
       const topSet = safeSets.reduce((best, cur) => {
         if (cur.weightKg !== best.weightKg) return cur.weightKg > best.weightKg ? cur : best;
@@ -483,7 +551,7 @@ export function FitnessView({
       return {
         name: ex.name.trim(),
         inputWeight: topSet.inputWeight,
-        unit: ex.unit,
+        unit: topSet.unit || ex.unit,
         weightKg: topSet.weightKg,
         targetMuscle: ex.targetMuscle.trim() || undefined,
         reps: topSet.reps,
@@ -860,14 +928,15 @@ export function FitnessView({
                     {log.exercises.length > 0 && (
                       <div className="exercise-list">
                         {log.exercises.map((ex, idx) => {
-                          const unit = ex.unit || 'kg';
+                          const defaultUnit = ex.unit || 'kg';
                           const details = ex.setDetails;
                           const hasVariedSets =
                             Boolean(details && details.length > 1) &&
                             details!.some(
                               (s) =>
                                 s.inputWeight !== details![0].inputWeight ||
-                                s.reps !== details![0].reps
+                                s.reps !== details![0].reps ||
+                                (s.unit || defaultUnit) !== (details![0].unit || defaultUnit)
                             );
                           const top = getExerciseTopSet(ex);
                           const weightLabel = formatExerciseWeight(ex);
@@ -889,30 +958,33 @@ export function FitnessView({
                                 >
                                   <span style={{ fontWeight: 600 }}>{ex.name}</span>
                                   <span className="exercise-metrics" style={{ fontSize: 12 }}>
-                                    最重 {top.value} {unit} · 共 {details.length} 組
+                                    最重 {top.value} {top.unit} · 共 {details.length} 組
                                   </span>
                                 </div>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                                  {details.map((s, si) => (
-                                    <span
-                                      key={si}
-                                      style={{
-                                        fontSize: 11.5,
-                                        padding: '2px 7px',
-                                        borderRadius: 7,
-                                        background: 'var(--surface)',
-                                        border: '1px solid var(--border)',
-                                        color: 'var(--ink-muted)',
-                                        fontVariantNumeric: 'tabular-nums',
-                                      }}
-                                    >
-                                      #{si + 1}{' '}
-                                      <strong style={{ color: 'var(--ink)' }}>
-                                        {s.inputWeight > 0 ? `${s.inputWeight}${unit}` : '徒手'}
-                                      </strong>{' '}
-                                      × {s.reps}下
-                                    </span>
-                                  ))}
+                                  {details.map((s, si) => {
+                                    const sUnit = s.unit || defaultUnit;
+                                    return (
+                                      <span
+                                        key={si}
+                                        style={{
+                                          fontSize: 11.5,
+                                          padding: '2px 7px',
+                                          borderRadius: 7,
+                                          background: 'var(--surface)',
+                                          border: '1px solid var(--border)',
+                                          color: 'var(--ink-muted)',
+                                          fontVariantNumeric: 'tabular-nums',
+                                        }}
+                                      >
+                                        #{si + 1}{' '}
+                                        <strong style={{ color: 'var(--ink)' }}>
+                                          {s.inputWeight > 0 ? `${s.inputWeight}${sUnit}` : '徒手'}
+                                        </strong>{' '}
+                                        × {s.reps}下
+                                      </span>
+                                    );
+                                  })}
                                 </div>
                               </div>
                             );
@@ -1212,61 +1284,76 @@ export function FitnessView({
                         </div>
                       )}
 
-                      {/* Unit toggle + Add Set bar */}
+                      {/* Unit toggle + Barbell Mix Calc + Add Set bar */}
                       <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          gap: 8,
+                          gap: 6,
+                          flexWrap: 'wrap',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                            單位
-                          </span>
-                          <div className="unit-toggle" role="group" aria-label="重量單位">
-                            <button
-                              type="button"
-                              className={`unit-opt ${ex.unit === 'kg' ? 'active' : ''}`}
-                              onClick={() => updateExercise(idx, { unit: 'kg' })}
-                            >
-                              KG
-                            </button>
-                            <button
-                              type="button"
-                              className={`unit-opt ${ex.unit === 'lb' ? 'active' : ''}`}
-                              onClick={() => updateExercise(idx, { unit: 'lb' })}
-                            >
-                              LB
-                            </button>
-                          </div>
+                        <div className="unit-toggle" role="group" aria-label="全部組單位">
+                          <button
+                            type="button"
+                            className={`unit-opt ${ex.unit === 'kg' ? 'active' : ''}`}
+                            onClick={() => setExerciseUnitAll(idx, 'kg')}
+                          >
+                            KG
+                          </button>
+                          <button
+                            type="button"
+                            className={`unit-opt ${ex.unit === 'lb' ? 'active' : ''}`}
+                            onClick={() => setExerciseUnitAll(idx, 'lb')}
+                          >
+                            LB
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
-                          onClick={() => addSetRow(idx)}
-                        >
-                          <Plus size={12} /> 新增一組
-                        </button>
+
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${ex.showCalc ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ minHeight: 28, padding: '0 9px', fontSize: 12 }}
+                            onClick={() => updateExercise(idx, { showCalc: !ex.showCalc })}
+                          >
+                            <Calculator size={12} /> 槓片換算
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ minHeight: 28, padding: '0 9px', fontSize: 12 }}
+                            onClick={() => addSetRow(idx)}
+                          >
+                            <Plus size={12} /> 新增一組
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Per-set rows (Set 1, Set 2, Set 3...) */}
+                      {ex.showCalc && (
+                        <BarbellMixCalculator
+                          setCount={ex.setRows.length}
+                          onApply={(targetIdx, w, u) => applyCalcToExercise(idx, targetIdx, w, u)}
+                        />
+                      )}
+
+                      {/* Per-set rows (Set 1, Set 2, Set 3...) with individual KG/LB switch */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div
                           style={{
                             display: 'grid',
-                            gridTemplateColumns: '52px 1fr 0.8fr 30px',
-                            gap: 6,
+                            gridTemplateColumns: '48px 1fr 44px 0.72fr 26px',
+                            gap: 5,
                             fontSize: 11,
                             color: 'var(--ink-muted)',
                             padding: '0 2px',
                           }}
                         >
                           <span>組別</span>
-                          <span>重量 ({ex.unit.toUpperCase()})</span>
-                          <span>次數 (下)</span>
+                          <span>重量</span>
+                          <span style={{ textAlign: 'center' }}>單位</span>
+                          <span>次數</span>
                           <span />
                         </div>
 
@@ -1275,42 +1362,63 @@ export function FitnessView({
                             key={setIdx}
                             style={{
                               display: 'grid',
-                              gridTemplateColumns: '52px 1fr 0.8fr 30px',
-                              gap: 6,
+                              gridTemplateColumns: '48px 1fr 44px 0.72fr 26px',
+                              gap: 5,
                               alignItems: 'center',
                             }}
                           >
                             <span
                               style={{
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 fontWeight: 700,
                                 color: 'var(--brand)',
                                 background: 'var(--brand-soft)',
                                 borderRadius: 8,
                                 textAlign: 'center',
-                                padding: '6px 4px',
+                                padding: '6px 2px',
                               }}
                             >
-                              第 {setIdx + 1} 組
+                              第{setIdx + 1}組
                             </span>
                             <input
                               type="number"
                               inputMode="decimal"
                               step="0.5"
                               className="input"
-                              style={{ padding: '7px 10px' }}
-                              placeholder={ex.unit === 'lb' ? '20' : '40'}
+                              style={{ padding: '7px 8px' }}
+                              placeholder={row.unit === 'lb' ? '20' : '40'}
                               aria-label={`第 ${setIdx + 1} 組重量`}
                               value={row.weight}
                               onChange={(e) =>
                                 updateSetRow(idx, setIdx, { weight: e.target.value })
                               }
                             />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSetRow(idx, setIdx, {
+                                  unit: row.unit === 'kg' ? 'lb' : 'kg',
+                                })
+                              }
+                              title="點擊切換該組 KG / LB"
+                              style={{
+                                height: 34,
+                                borderRadius: 8,
+                                border: '1px solid var(--border-strong)',
+                                background: 'var(--surface)',
+                                color: 'var(--brand)',
+                                fontWeight: 700,
+                                fontSize: 11.5,
+                                padding: 0,
+                              }}
+                            >
+                              {row.unit.toUpperCase()}
+                            </button>
                             <input
                               type="number"
                               inputMode="numeric"
                               className="input"
-                              style={{ padding: '7px 10px' }}
+                              style={{ padding: '7px 8px' }}
                               placeholder="10"
                               aria-label={`第 ${setIdx + 1} 組次數`}
                               value={row.reps}
@@ -1324,7 +1432,7 @@ export function FitnessView({
                                 className="btn-ghost"
                                 style={{
                                   border: 'none',
-                                  padding: 4,
+                                  padding: 2,
                                   color: 'var(--ink-faint)',
                                   display: 'grid',
                                   placeItems: 'center',
@@ -1342,23 +1450,24 @@ export function FitnessView({
                       </div>
 
                       {(() => {
-                        const maxRaw = ex.setRows.reduce(
-                          (m, r) => Math.max(m, Number(r.weight) || 0),
-                          0
-                        );
-                        const volKg = Math.round(
-                          ex.setRows.reduce(
-                            (sum, r) =>
-                              sum + toKg(Number(r.weight) || 0, ex.unit) * (Number(r.reps) || 0),
-                            0
-                          )
-                        );
-                        if (maxRaw <= 0) return null;
+                        let maxKg = 0;
+                        let maxLabel = '';
+                        let volKg = 0;
+                        for (const r of ex.setRows) {
+                          const w = Number(r.weight) || 0;
+                          const kg = toKg(w, r.unit);
+                          if (kg > maxKg) {
+                            maxKg = kg;
+                            maxLabel =
+                              r.unit === 'lb' ? `${w} lb (≈${kg} kg)` : `${w} kg`;
+                          }
+                          volKg += kg * (Number(r.reps) || 0);
+                        }
+                        if (maxKg <= 0) return null;
                         return (
                           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                            共 {ex.setRows.length} 組 · 最重 {maxRaw} {ex.unit}
-                            {ex.unit === 'lb' ? ` (≈${toKg(maxRaw, 'lb')} kg)` : ''}
-                            {volKg > 0 ? ` · 容量 ${volKg.toLocaleString()} kg` : ''}
+                            共 {ex.setRows.length} 組 · 最重 {maxLabel}
+                            {volKg > 0 ? ` · 容量 ${Math.round(volKg).toLocaleString()} kg` : ''}
                           </div>
                         );
                       })()}
