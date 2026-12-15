@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calculator, Check, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Calculator,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   formatExerciseWeight,
   getAllExercises,
@@ -219,6 +229,11 @@ export function FitnessView({
   const [editingStrengthId, setEditingStrengthId] = useState<string | null>(null);
   const [showCardioSheet, setShowCardioSheet] = useState(false);
   const [editingCardioId, setEditingCardioId] = useState<string | null>(null);
+  const [expandedLogIds, setExpandedLogIds] = useState<Record<string, boolean>>({});
+
+  function toggleExpandLog(id: string) {
+    setExpandedLogIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
 
   // Strength workout form state
   const [title, setTitle] = useState('');
@@ -1185,13 +1200,20 @@ export function FitnessView({
                 const totalVolumeKg = Math.round(
                   log.exercises.reduce((sum, ex) => sum + getExerciseVolumeKg(ex), 0)
                 );
+                const totalSets = log.exercises.reduce(
+                  (sum, ex) => sum + (ex.setDetails?.length || ex.sets || 0),
+                  0
+                );
+                const isExpanded = Boolean(expandedLogIds[log.id]) || highlightId === log.id;
                 return (
                   <article
                     key={log.id}
                     className={`record-item ${highlightId === log.id ? 'highlight' : ''}`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => toggleExpandLog(log.id)}
                   >
                     <div className="record-top">
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="record-meta" style={{ marginBottom: 4 }}>
                           <span className="badge badge-fit">{log.focusArea}</span>
                           <span>
@@ -1200,9 +1222,43 @@ export function FitnessView({
                           <span>· {log.durationMin} 分</span>
                           {totalVolumeKg > 0 && <span>· {totalVolumeKg.toLocaleString()} kg</span>}
                         </div>
-                        <h3 className="record-title">{log.title}</h3>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <h3 className="record-title">{log.title}</h3>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              color: 'var(--brand)',
+                            }}
+                          >
+                            {isExpanded ? (
+                              <>
+                                收合 <ChevronUp size={14} />
+                              </>
+                            ) : (
+                              <>
+                                {log.exercises.length} 動作 · {totalSets} 組{' '}
+                                <ChevronDown size={14} />
+                              </>
+                            )}
+                          </span>
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
                           className="btn-ghost"
@@ -1226,8 +1282,12 @@ export function FitnessView({
                       </div>
                     </div>
 
-                    {log.exercises.length > 0 && (
-                      <div className="exercise-list">
+                    {isExpanded && log.exercises.length > 0 && (
+                      <div
+                        className="exercise-list"
+                        style={{ marginTop: 4 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         {log.exercises.map((ex, idx) => {
                           const defaultUnit = ex.unit || 'kg';
                           const details = ex.setDetails;
@@ -1304,7 +1364,7 @@ export function FitnessView({
                       </div>
                     )}
 
-                    {log.notes && <p className="record-notes">{log.notes}</p>}
+                    {isExpanded && log.notes && <p className="record-notes">{log.notes}</p>}
                   </article>
                 );
               })}
