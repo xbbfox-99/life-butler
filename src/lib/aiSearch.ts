@@ -936,13 +936,14 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   const totalCheckRe = /(?:總共|合計|總計|共)\s*[:：]?\s*(?:NT\$|\$|＄)?\s*(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:元|塊|nt)?/i;
 
   // Match multiple item+price pairs with explicit currency unit (元/塊/NT/$)
+  // Allows multi-word alphanumeric product suffixes (e.g. "pixel11 pro", "iPhone 16 Pro") while keeping CJK store prefixes separate.
   const itemWithUnitRe =
-    /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9\-/（）()]{0,16}?)\s*(?:(?:NT\$|\$|＄)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\s*(?:元|塊))?|(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:元|塊|nt\b))/gi;
+    /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9\-/（）()]{0,16}?(?:\s+[A-Za-z0-9][A-Za-z0-9\-/]{0,10}){0,3})\s*(?:(?:NT\$|\$|＄)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\s*(?:元|塊))?|(\d{1,3}(?:,\d{3})+|\d{1,6})\s*(?:元|塊|nt\b))/gi;
 
   const unitMatches = Array.from(text.matchAll(itemWithUnitRe));
   const candidateItems: { full: string; name: string; amount: number }[] = [];
   for (const m of unitMatches) {
-    const rawName = (m[1] || '').trim();
+    const rawName = (m[1] || '').trim().replace(/^(?:購買|買了?|購入)\s*/, '');
     const numStr = (m[2] || m[3] || '').replace(/,/g, '');
     const amount = Number(numStr);
     if (!Number.isFinite(amount) || amount <= 0) continue;
@@ -951,9 +952,11 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
       text = text.replace(m[0], ' ');
       continue;
     }
-    if (NON_ITEM_PREFIX_RE.test(rawName)) continue;
+    if (!rawName || NON_ITEM_PREFIX_RE.test(rawName)) continue;
     candidateItems.push({ full: m[0], name: rawName, amount });
   }
+
+  const hasExplicitCurrency = /(?:NT\$|\$|＄|\d\s*(?:元|塊|nt\b))/i.test(text);
 
   if (candidateItems.length >= 2) {
     for (const ci of candidateItems) {
@@ -968,11 +971,15 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
     cost = explicitTotal ?? items.reduce((s, it) => s + it.amount, 0);
   } else {
     // Fallback: multi-item WITHOUT currency unit, e.g. "麥當勞 牛肉堡2000 雞肉堡1000"
+    // Only run when NO explicit currency marker exists, and require the item name to end with a CJK char
+    // so product model numbers like "pixel11", "iPhone16", "jkf484", "S25" are never mistaken for prices.
     const bareItemRe =
-      /([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9\-]{0,14}?)\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?![\d.,]|(?:km|公里|天|月|年|週|周|號|日|點|分|秒|kg|lb|公斤|磅|下|組|psi))/gi;
-    const bareMatches = Array.from(text.matchAll(bareItemRe)).filter(
-      (m) => !NON_ITEM_PREFIX_RE.test((m[1] || '').trim())
-    );
+      /([\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9\-]{0,12}?[\u4e00-\u9fa5])\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?![\d.,A-Za-z]|(?:km|公里|天|月|年|週|周|號|日|點|分|秒|kg|lb|公斤|磅|下|組|psi|寸|吋|入|包|盒|瓶|罐|杯|顆|支|件|片|條|公升|毫升|公克|克|人|份|樓))/gi;
+    const bareMatches = hasExplicitCurrency
+      ? []
+      : Array.from(text.matchAll(bareItemRe)).filter(
+          (m) => !NON_ITEM_PREFIX_RE.test((m[1] || '').trim())
+        );
     if (bareMatches.length >= 2) {
       for (const bm of bareMatches) {
         const nm = (bm[1] || '').trim();
@@ -1046,7 +1053,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   ) {
     category = '醫療健康';
   } else if (
-    /(買了?|購入|換新|濾芯|耗材|牙刷|跑鞋|球鞋|鞋子|手機|耳機|保護貼|電池|繳費|帳單|訂閱|麥當勞|肯德基|摩斯|星巴克|全聯|好市多|家樂福|超商|7-11|全家|便當|飲料|咖啡|火鍋|拉麵|餐廳|漢堡|牛肉堡|雞肉堡|薯條)/.test(
+    /(購買|買了?|購入|換新|濾芯|耗材|牙刷|跑鞋|球鞋|鞋子|手機|耳機|保護貼|保護殼|電池|筆電|平板|手錶|相機|pixel|iphone|ipad|macbook|繳費|帳單|訂閱|麥當勞|肯德基|摩斯|星巴克|全聯|好市多|家樂福|超商|7-11|全家|便當|飲料|咖啡|火鍋|拉麵|餐廳|漢堡|牛肉堡|雞肉堡|薯條)/i.test(
       raw
     ) ||
     items.length >= 2
