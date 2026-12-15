@@ -1,15 +1,18 @@
 import { formatDateLocal } from '../data/seedData';
+import { computeFuelAnalytics } from './fuelAnalytics';
 import type {
   AppSettings,
   ButlerData,
   DailyCategory,
   DailyLog,
   SearchHit,
+  VehicleType,
 } from '../types/butler';
 
 const SYNONYM_GROUPS: string[][] = [
   ['輪胎', '輪子', '胎皮', '後輪', '前輪', '換胎', '車輪', '米其林', '天使胎'],
   ['機油', '換油', '齒輪油', '空濾', '濾網', '保養', '機車', '摩托車', '重機'],
+  ['加油', '油耗', '公升', '油錢', '汽油', '中油', '台塑'],
   ['牙醫', '洗牙', '看牙', '牙齒', '智齒'],
   ['冷氣', '空調', '除濕機', '濾網', '清潔', '清洗'],
   ['濾芯', '濾心', '淨水器', 'brita', '飲水'],
@@ -364,6 +367,62 @@ export function answerLocally(
         sources: [],
       };
     }
+  }
+
+  // 0.5 Fuel economy query (油耗 / 每公里油錢 / 平均油耗)
+  if (/(油耗|一公升跑|每公升|每公里油錢|耗油)/.test(q)) {
+    const fuel = computeFuelAnalytics(data.dailyLogs);
+    if (fuel.vehiclesWithData.length === 0) {
+      return {
+        answer: '目前還沒有加油公升數與里程紀錄，在日常速記輸入「機車加油 4.5公升 里程50588」就可以開始追蹤油耗！',
+        sources: [],
+      };
+    }
+
+    const askedCar = /(汽車|開車|房車|休旅車|四輪)/.test(q);
+    const askedMoto = /(機車|摩托車|重機|二輪)/.test(q);
+    const targetVehicles: VehicleType[] = askedCar
+      ? ['汽車']
+      : askedMoto
+        ? ['機車']
+        : fuel.vehiclesWithData;
+
+    const lines: string[] = [];
+    const sources: SearchHit[] = [];
+
+    for (const v of targetVehicles) {
+      const s = fuel.byVehicle[v];
+      if (!s || s.records.length === 0) {
+        lines.push(`• ${v}：目前還沒有加油紀錄。`);
+        continue;
+      }
+      if (s.avgKmPerLiter === undefined) {
+        lines.push(
+          `• ${v}：目前已記錄 ${s.records.length} 筆加油（最新里程 ${s.latestMileage?.toLocaleString() ?? '未填'} km），只要再記錄下一次加油與里程就會自動算出油耗！`
+        );
+      } else {
+        lines.push(
+          `• ${v}：最新油耗 **${s.latestKmPerLiter} km/L**，平均油耗 **${s.avgKmPerLiter} km/L**（累計追蹤 ${s.totalDistanceKm.toLocaleString()} km${s.avgCostPerKm ? ` · 平均每公里油錢 NT$ ${s.avgCostPerKm}` : ''}）。`
+        );
+      }
+      const recent = s.records[s.records.length - 1];
+      if (recent) {
+        sources.push({
+          kind: 'daily',
+          id: recent.log.id,
+          date: recent.log.logDate,
+          title: recent.log.title,
+          subtitle: `${recent.liters} L${recent.mileage ? ` · ${recent.mileage.toLocaleString()} km` : ''}${recent.kmPerLiter ? ` · ${recent.kmPerLiter} km/L` : ''}`,
+          score: 100,
+          badge: '油耗',
+        });
+      }
+    }
+
+    return {
+      answer: lines.join('\n'),
+      sources,
+    };
   }
 
   // 1. Upcoming schedule / calendar query
@@ -903,6 +962,25 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
     text = text.replace(mileMatch[0], ' ');
   }
 
+  // 5.5 Extract fuel liters (e.g. "4.538公升", "35.2L", "4.2升") & vehicle type
+  let fuelLiters: number | undefined;
+  let vehicle: VehicleType | undefined;
+  const fuelMatch = text.match(/(\d+(?:\.\d{1,3})?)\s*(?:公升|升|L\b|l\b)/);
+  if (fuelMatch) {
+    const parsedL = Number(fuelMatch[1]);
+    if (Number.isFinite(parsedL) && parsedL > 0 && parsedL <= 150) {
+      fuelLiters = parsedL;
+      text = text.replace(fuelMatch[0], ' ');
+    }
+  }
+  if (/(汽車|開車|房車|休旅車|轎車|貨車|四輪)/.test(raw)) {
+    vehicle = '汽車';
+  } else if (/(機車|摩托車|重機|速克達|二輪|小綿羊)/.test(raw)) {
+    vehicle = '機車';
+  } else if (fuelLiters !== undefined) {
+    vehicle = fuelLiters > 12 ? '汽車' : '機車';
+  }
+
   // 6. Extract explicit notes after "備註:" / "註:"
   const noteParts: string[] = [];
   const noteMatch = text.match(/(?:備註|註)\s*[:：]\s*(.+)$/);
@@ -919,7 +997,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
     text = text.replace(atLocMatch[0], ' ');
   } else {
     const shopMatch = text.match(
-      /(?:去|在|到)([\u4e00-\u9fa5A-Za-z0-9]{2,12}?(?:機車行|車行|保養廠|輪胎行|牙醫診所|牙醫|診所|醫院|門市|旗艦店|專賣店|賣場|中心))/
+      /(?:去|在|到)([\u4e00-\u9fa5A-Za-z0-9]{2,12}?(?:機車行|車行|保養廠|輪胎行|加油站|牙醫診所|牙醫|診所|醫院|門市|旗艦店|專賣店|賣場|中心))/
     );
     if (shopMatch) {
       location = shopMatch[1].trim();
@@ -974,7 +1052,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
     // Only run when NO explicit currency marker exists, and require the item name to end with a CJK char
     // so product model numbers like "pixel11", "iPhone16", "jkf484", "S25" are never mistaken for prices.
     const bareItemRe =
-      /([\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9\-]{0,12}?[\u4e00-\u9fa5])\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?![\d.,A-Za-z]|(?:km|公里|天|月|年|週|周|號|日|點|分|秒|kg|lb|公斤|磅|下|組|psi|寸|吋|入|包|盒|瓶|罐|杯|顆|支|件|片|條|公升|毫升|公克|克|人|份|樓))/gi;
+      /([\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9\-]{0,12}?[\u4e00-\u9fa5])\s*(\d{1,3}(?:,\d{3})+|\d{2,6})(?![\d.,A-Za-z]|(?:km|公里|天|月|年|週|周|號|日|點|分|秒|kg|lb|公斤|磅|下|組|psi|寸|吋|入|包|盒|瓶|罐|杯|顆|支|件|片|條|公升|升|毫升|公克|克|人|份|樓))/gi;
     const bareMatches = hasExplicitCurrency
       ? []
       : Array.from(text.matchAll(bareItemRe)).filter(
@@ -1025,7 +1103,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
     .trim();
 
   // Build smart title
-  let finalTitle = remainingText || raw;
+  let finalTitle = remainingText || (fuelLiters !== undefined ? `${vehicle || '機車'}加油` : raw);
   if (items.length >= 2) {
     const itemNames =
       items.length <= 3
@@ -1037,9 +1115,10 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   // 9. Smart category classification
   let category: DailyCategory = '生活備忘';
   if (
-    /(機車|汽車|車行|輪胎|輪子|後輪|前輪|機油|齒輪油|保養|煞車|來令片|空濾|電瓶|皮帶|火星塞|胎壓|洗車|驗車)/.test(
+    /(機車|汽車|車行|輪胎|輪子|後輪|前輪|機油|齒輪油|保養|煞車|來令片|空濾|電瓶|皮帶|火星塞|胎壓|洗車|驗車|加油|汽油|油錢|中油|台塑)/.test(
       raw
-    )
+    ) ||
+    fuelLiters !== undefined
   ) {
     category = '汽機車保養';
   } else if (
@@ -1066,6 +1145,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   const candidateTags = [
     '機車',
     '汽車',
+    '加油',
     '輪胎',
     '後輪',
     '前輪',
@@ -1100,6 +1180,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
   for (const t of candidateTags) {
     if (raw.includes(t) && !tags.includes(t)) tags.push(t);
   }
+  if (fuelLiters !== undefined && !tags.includes('加油')) tags.push('加油');
   // If multi-item has a clean store/prefix token (like "麥當勞" or "丹丹漢堡"), include it as a tag
   if (items.length >= 2 && remainingText && remainingText.length <= 10 && !tags.includes(remainingText)) {
     tags.unshift(remainingText);
@@ -1112,6 +1193,7 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
       cost !== undefined ||
       items.length > 0 ||
       mileage !== undefined ||
+      fuelLiters !== undefined ||
       nextDueDate ||
       location ||
       nextMileageHint ||
@@ -1126,6 +1208,8 @@ export function parseQuickDailyDetails(input: string): ParsedDailyDetails {
       category,
       cost,
       mileage,
+      fuelLiters,
+      vehicle,
       nextDueDate,
       tags: Array.from(new Set(tags)).slice(0, 6),
       notes: noteParts.length > 0 ? noteParts.join(' · ') : undefined,

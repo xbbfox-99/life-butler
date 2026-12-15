@@ -22,6 +22,8 @@ export type DailyCategory =
   | '消費換新'
   | '生活備忘';
 
+export type VehicleType = '機車' | '汽車';
+
 export interface DailyLog {
   id: string;
   title: string;
@@ -29,6 +31,8 @@ export interface DailyLog {
   category: DailyCategory;
   cost?: number;
   mileage?: number;
+  fuelLiters?: number; // Fuel volume in liters (L) for km/L calculation
+  vehicle?: VehicleType; // Distinguishes motorcycle vs car mileage & fuel economy
   nextDueDate?: string; // YYYY-MM-DD
   tags: string[];
   notes?: string;

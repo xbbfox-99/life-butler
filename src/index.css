@@ -1258,6 +1258,25 @@ button {
   line-height: 1;
 }
 
+.shift-holiday-tag {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 1.5px 3px;
+  border-radius: 4px;
+  background: rgba(225, 29, 72, 0.88);
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}
+
+.shift-holiday-tag.makeup {
+  background: rgba(244, 63, 94, 0.68);
+}
+
 .shift-label {
   font-size: 13px;
   font-weight: 800;

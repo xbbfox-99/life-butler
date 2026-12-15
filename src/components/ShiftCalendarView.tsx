@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateLocal } from '../data/seedData';
+import { getTaiwanHoliday } from '../data/taiwanHolidays';
 import { generateId } from '../lib/storage';
 import type { CalendarEvent, ShiftSchedule, ShiftType } from '../types/butler';
 
@@ -566,6 +567,7 @@ export function ShiftCalendarView({
           {calendarCells.map((cell) => {
             const sid = schedule.assignments[cell.dateStr];
             const st = sid ? typeMap.get(sid) : undefined;
+            const holiday = getTaiwanHoliday(cell.dateStr);
             const isToday = cell.dateStr === todayStr;
             const inRange = editMode && selectedDateSet.has(cell.dateStr);
             const isActiveSingle = !editMode && cell.dateStr === selectedDate;
@@ -584,8 +586,17 @@ export function ShiftCalendarView({
                       }
                     : undefined
                 }
+                title={holiday ? `${cell.dateStr} ${holiday.name}` : cell.dateStr}
                 onClick={() => handleCellClick(cell.dateStr)}
               >
+                {holiday && (
+                  <span
+                    className={`shift-holiday-tag ${holiday.isMakeup ? 'makeup' : ''}`}
+                    aria-label={holiday.name}
+                  >
+                    {holiday.short}
+                  </span>
+                )}
                 <span className="shift-day-num">{cell.day}</span>
                 <span className="shift-label">{st ? st.label : ''}</span>
               </button>
@@ -659,7 +670,27 @@ export function ShiftCalendarView({
       {!editMode && (
         <section className="card">
           <div className="section-header" style={{ marginBottom: 8 }}>
-            <h2 className="section-title">{selectedDate} 班別</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <h2 className="section-title">{selectedDate} 班別</h2>
+              {(() => {
+                const h = getTaiwanHoliday(selectedDate);
+                if (!h) return null;
+                return (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      background: '#FFE4E6',
+                      color: '#E11D48',
+                    }}
+                  >
+                    國定假日：{h.name}
+                  </span>
+                );
+              })()}
+            </div>
             <button
               type="button"
               className="btn btn-secondary btn-sm"

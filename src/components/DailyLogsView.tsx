@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Calendar,
+  Fuel,
   Gauge,
   MapPin,
   Mic,
@@ -16,7 +17,8 @@ import {
 } from 'lucide-react';
 import { formatDateLocal } from '../data/seedData';
 import { formatRelativeDays, parseQuickDailyDetails } from '../lib/aiSearch';
-import type { DailyCategory, DailyLog } from '../types/butler';
+import { computeFuelAnalytics, extractFuelFromLog } from '../lib/fuelAnalytics';
+import type { DailyCategory, DailyLog, VehicleType } from '../types/butler';
 
 interface SpeechRecLike {
   lang: string;
@@ -65,6 +67,7 @@ export function DailyLogsView({
   onDeleteLog,
 }: DailyLogsViewProps) {
   const [activeCategory, setActiveCategory] = useState<'全部' | DailyCategory>('全部');
+  const [activeFuelVehicle, setActiveFuelVehicle] = useState<VehicleType>('機車');
   const [searchTerm, setSearchTerm] = useState('');
   const [quickInput, setQuickInput] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -80,6 +83,8 @@ export function DailyLogsView({
   const [category, setCategory] = useState<DailyCategory>('汽機車保養');
   const [cost, setCost] = useState('');
   const [mileage, setMileage] = useState('');
+  const [fuelLiters, setFuelLiters] = useState('');
+  const [vehicle, setVehicle] = useState<'' | VehicleType>('');
   const [enableReminder, setEnableReminder] = useState(false);
   const [nextDueDate, setNextDueDate] = useState('');
   const [tagsText, setTagsText] = useState('');
@@ -165,6 +170,14 @@ export function DailyLogsView({
     return parseQuickDailyDetails(quickInput);
   }, [quickInput]);
 
+  const fuelAnalytics = useMemo(() => computeFuelAnalytics(logs), [logs]);
+  const selectedFuelVehicle: VehicleType = fuelAnalytics.vehiclesWithData.includes(
+    activeFuelVehicle
+  )
+    ? activeFuelVehicle
+    : fuelAnalytics.vehiclesWithData[0] || '機車';
+  const activeFuelSummary = fuelAnalytics.byVehicle[selectedFuelVehicle];
+
   const filteredLogs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return [...logs]
@@ -188,6 +201,8 @@ export function DailyLogsView({
     setCategory(prefill?.category || '汽機車保養');
     setCost(prefill?.cost !== undefined ? String(prefill.cost) : '');
     setMileage(prefill?.mileage !== undefined ? String(prefill.mileage) : '');
+    setFuelLiters(prefill?.fuelLiters !== undefined ? String(prefill.fuelLiters) : '');
+    setVehicle(prefill?.vehicle || '');
     setEnableReminder(Boolean(prefill?.nextDueDate));
     setNextDueDate(prefill?.nextDueDate || '');
     setTagsText(prefill?.tags?.length ? prefill.tags.join(' ') : '');
@@ -196,12 +211,21 @@ export function DailyLogsView({
   }
 
   function openEditSheet(item: DailyLog) {
+    const extracted = extractFuelFromLog(item);
     setEditingId(item.id);
     setTitle(item.title);
     setLogDate(item.logDate);
     setCategory(item.category);
     setCost(item.cost !== undefined ? String(item.cost) : '');
     setMileage(item.mileage !== undefined ? String(item.mileage) : '');
+    setFuelLiters(
+      item.fuelLiters !== undefined
+        ? String(item.fuelLiters)
+        : extracted
+          ? String(extracted.liters)
+          : ''
+    );
+    setVehicle(item.vehicle || extracted?.vehicle || '');
     setEnableReminder(Boolean(item.nextDueDate));
     setNextDueDate(item.nextDueDate || '');
     setTagsText(item.tags.join(' '));
@@ -244,12 +268,20 @@ export function DailyLogsView({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const parsedLiters = fuelLiters !== '' ? Number(fuelLiters) : undefined;
+    const validLiters =
+      parsedLiters !== undefined && Number.isFinite(parsedLiters) && parsedLiters > 0
+        ? parsedLiters
+        : undefined;
+
     const payload: Omit<DailyLog, 'id' | 'createdAt' | 'updatedAt'> = {
       title: title.trim(),
       logDate,
       category,
       cost: cost !== '' ? Number(cost) : undefined,
       mileage: mileage !== '' ? Number(mileage) : undefined,
+      fuelLiters: validLiters,
+      vehicle: vehicle || undefined,
       nextDueDate: enableReminder && nextDueDate ? nextDueDate : undefined,
       tags: tags.length > 0 ? tags : [category],
       notes: notes.trim() || undefined,
@@ -396,6 +428,15 @@ export function DailyLogsView({
                   <Gauge size={11} /> {liveParsed.log.mileage.toLocaleString()} km
                 </span>
               )}
+              {liveParsed.log.fuelLiters !== undefined && (
+                <span
+                  className="badge badge-fit"
+                  style={{ background: 'var(--surface)', color: 'var(--fit-accent)' }}
+                >
+                  <Fuel size={11} /> {liveParsed.log.fuelLiters} L
+                  {liveParsed.log.vehicle ? `（${liveParsed.log.vehicle}）` : ''}
+                </span>
+              )}
               {liveParsed.log.nextDueDate && (
                 <span className="badge badge-fit" style={{ background: 'var(--surface)' }}>
                   <Bell size={11} /> 下次提醒 {liveParsed.log.nextDueDate}
@@ -447,6 +488,101 @@ export function DailyLogsView({
         ))}
       </div>
 
+      {(activeCategory === '全部' || activeCategory === '汽機車保養') &&
+        fuelAnalytics.vehiclesWithData.length > 0 &&
+        activeFuelSummary && (
+          <section
+            className="card"
+            aria-label="汽機車油耗統計"
+            style={{
+              padding: '13px 15px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 14 }}>
+                <Fuel size={15} style={{ color: 'var(--fit-accent)' }} />
+                <span>{selectedFuelVehicle}油耗統計</span>
+              </div>
+              {fuelAnalytics.vehiclesWithData.length > 1 ? (
+                <div className="unit-toggle" role="group" aria-label="切換車輛">
+                  {fuelAnalytics.vehiclesWithData.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`unit-opt ${selectedFuelVehicle === v ? 'active' : ''}`}
+                      onClick={() => setActiveFuelVehicle(v)}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="section-meta" style={{ fontSize: 12 }}>
+                  共 {activeFuelSummary.records.length} 次加油
+                </span>
+              )}
+            </div>
+
+            {activeFuelSummary.avgKmPerLiter !== undefined ? (
+              <div className="summary-strip" style={{ padding: '10px 4px', borderRadius: 14 }}>
+                <div className="summary-cell">
+                  <span className="summary-num" style={{ color: 'var(--fit-accent)' }}>
+                    {activeFuelSummary.latestKmPerLiter}
+                  </span>
+                  <span className="summary-label">最新油耗 (km/L)</span>
+                </div>
+                <div className="summary-cell">
+                  <span className="summary-num">{activeFuelSummary.avgKmPerLiter}</span>
+                  <span className="summary-label">平均油耗 (km/L)</span>
+                </div>
+                <div className="summary-cell">
+                  <span className="summary-num">
+                    {activeFuelSummary.avgCostPerKm !== undefined
+                      ? `$${activeFuelSummary.avgCostPerKm}`
+                      : `${activeFuelSummary.totalDistanceKm}`}
+                  </span>
+                  <span className="summary-label">
+                    {activeFuelSummary.avgCostPerKm !== undefined
+                      ? '每公里油錢'
+                      : '累計追蹤 (km)'}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  background: 'var(--surface-subtle)',
+                  borderRadius: 12,
+                  padding: '9px 12px',
+                  fontSize: 12.5,
+                  color: 'var(--ink-muted)',
+                  lineHeight: 1.5,
+                }}
+              >
+                已記錄基準加油（
+                <strong style={{ color: 'var(--ink)' }}>
+                  {activeFuelSummary.latestMileage
+                    ? `${activeFuelSummary.latestMileage.toLocaleString()} km`
+                    : '尚未填里程'}
+                </strong>
+                {' · '}
+                {activeFuelSummary.records[activeFuelSummary.records.length - 1]?.liters} L），
+                <strong>下次加油時填寫里程與公升數</strong>就會自動幫你算出油耗（km/L）！
+              </div>
+            )}
+          </section>
+        )}
+
       <div className="section-header" style={{ marginBottom: 0 }}>
         <span className="section-meta">共 {filteredLogs.length} 筆紀錄</span>
       </div>
@@ -455,76 +591,105 @@ export function DailyLogsView({
         <div className="empty-state">找不到符合條件的日常記錄</div>
       ) : (
         <div className="record-list">
-          {filteredLogs.map((item) => (
-            <article
-              key={item.id}
-              className={`record-item ${highlightId === item.id ? 'highlight' : ''}`}
-            >
-              <div className="record-top">
-                <div style={{ minWidth: 0 }}>
-                  <div className="record-meta" style={{ marginBottom: 4 }}>
-                    <span className="badge badge-daily">{item.category}</span>
-                    <span>
-                      {item.logDate}（{formatRelativeDays(item.logDate)}）
-                    </span>
+          {filteredLogs.map((item) => {
+            const fuelMeta = fuelAnalytics.byLogId.get(item.id);
+            return (
+              <article
+                key={item.id}
+                className={`record-item ${highlightId === item.id ? 'highlight' : ''}`}
+              >
+                <div className="record-top">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="record-meta" style={{ marginBottom: 4 }}>
+                      <span className="badge badge-daily">{item.category}</span>
+                      <span>
+                        {item.logDate}（{formatRelativeDays(item.logDate)}）
+                      </span>
+                    </div>
+                    <h3 className="record-title">{item.title}</h3>
                   </div>
-                  <h3 className="record-title">{item.title}</h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ border: 'none', padding: 6, borderRadius: 8 }}
+                      onClick={() => openEditSheet(item)}
+                      aria-label="編輯日常記錄"
+                      title="編輯"
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ border: 'none', padding: 6, borderRadius: 8, color: 'var(--danger)' }}
+                      onClick={() => onDeleteLog(item.id)}
+                      aria-label="刪除日常記錄"
+                      title="刪除"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ border: 'none', padding: 6, borderRadius: 8 }}
-                    onClick={() => openEditSheet(item)}
-                    aria-label="編輯日常記錄"
-                    title="編輯"
-                  >
-                    <Pencil size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ border: 'none', padding: 6, borderRadius: 8, color: 'var(--danger)' }}
-                    onClick={() => onDeleteLog(item.id)}
-                    aria-label="刪除日常記錄"
-                    title="刪除"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </div>
 
-              <div className="record-meta">
-                {item.cost !== undefined && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <Wallet size={13} /> NT$ {item.cost.toLocaleString()}
-                  </span>
-                )}
-                {item.mileage !== undefined && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <Gauge size={13} /> {item.mileage.toLocaleString()} km
-                  </span>
-                )}
-                {item.nextDueDate && (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand)' }}>
-                    <Bell size={13} /> 下次提醒 {item.nextDueDate}
-                  </span>
-                )}
-              </div>
-
-              {item.notes && <p className="record-notes">{item.notes}</p>}
-
-              {item.tags.length > 0 && (
                 <div className="record-meta">
-                  {item.tags.map((tag) => (
-                    <span key={tag} className="badge badge-neutral">
-                      #{tag}
+                  {item.cost !== undefined && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Wallet size={13} /> NT$ {item.cost.toLocaleString()}
                     </span>
-                  ))}
+                  )}
+                  {item.mileage !== undefined && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Gauge size={13} /> {item.mileage.toLocaleString()} km
+                    </span>
+                  )}
+                  {fuelMeta && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Fuel size={13} /> {fuelMeta.liters} L
+                    </span>
+                  )}
+                  {item.nextDueDate && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand)' }}>
+                      <Bell size={13} /> 下次提醒 {item.nextDueDate}
+                    </span>
+                  )}
                 </div>
-              )}
-            </article>
-          ))}
+
+                {fuelMeta?.kmPerLiter !== undefined && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                    <span
+                      className="badge badge-fit"
+                      style={{ fontSize: 12, fontWeight: 700, padding: '3px 9px' }}
+                    >
+                      <Fuel size={11} /> 油耗 {fuelMeta.kmPerLiter} km/L
+                    </span>
+                    {fuelMeta.distanceKm !== undefined && (
+                      <span className="badge badge-neutral" style={{ fontSize: 11.5 }}>
+                        行駛 {fuelMeta.distanceKm.toLocaleString()} km
+                      </span>
+                    )}
+                    {fuelMeta.costPerKm !== undefined && (
+                      <span className="badge badge-neutral" style={{ fontSize: 11.5 }}>
+                        NT$ {fuelMeta.costPerKm}/km
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {item.notes && <p className="record-notes">{item.notes}</p>}
+
+                {item.tags.length > 0 && (
+                  <div className="record-meta">
+                    {item.tags.map((tag) => (
+                      <span key={tag} className="badge badge-neutral">
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -603,12 +768,42 @@ export function DailyLogsView({
                     id="daily-mileage"
                     type="number"
                     className="input"
-                    placeholder="24800"
+                    placeholder="50588"
                     value={mileage}
                     onChange={(e) => setMileage(e.target.value)}
                   />
                 </div>
               </div>
+              {(category === '汽機車保養' || fuelLiters !== '') && (
+                <div className="grid-2">
+                  <div className="field">
+                    <label htmlFor="daily-fuel">加油公升數 L（算油耗用）</label>
+                    <input
+                      id="daily-fuel"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.001"
+                      className="input"
+                      placeholder="例如：4.538"
+                      value={fuelLiters}
+                      onChange={(e) => setFuelLiters(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="daily-vehicle">車輛類型（區分油耗）</label>
+                    <select
+                      id="daily-vehicle"
+                      className="select"
+                      value={vehicle}
+                      onChange={(e) => setVehicle(e.target.value as '' | VehicleType)}
+                    >
+                      <option value="">自動判斷</option>
+                      <option value="機車">機車</option>
+                      <option value="汽車">汽車</option>
+                    </select>
+                  </div>
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="daily-tags">標籤（空白分隔）</label>
                 <input
