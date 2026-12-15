@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp } from 'lucide-react';
-import { fromKg, getDisplayWeight } from '../data/exerciseCatalog';
+import { fromKg, getDisplayWeight, getExerciseTopSet } from '../data/exerciseCatalog';
 import type { FitnessLog, WeightUnit } from '../types/butler';
 
 interface FitnessChartsProps {
@@ -255,14 +255,14 @@ export function FitnessCharts({ logs }: FitnessChartsProps) {
       const top = matching.reduce((best, cur) =>
         getDisplayWeight(cur).kg > getDisplayWeight(best).kg ? cur : best
       );
-      const wInfo = getDisplayWeight(top);
-      const plotted = fromKg(wInfo.kg, displayUnit);
-      const est1Rm = Math.round(plotted * (1 + top.reps / 30));
+      const topInfo = getExerciseTopSet(top);
+      const plotted = fromKg(topInfo.kg, displayUnit);
+      const est1Rm = Math.round(plotted * (1 + topInfo.reps / 30));
       pts.push({
         date: l.workoutDate,
         value: plotted,
         label: l.workoutDate.slice(5),
-        detail: `${top.reps}下×${top.sets}組 · 估1RM ${est1Rm}${displayUnit}`,
+        detail: `最重 ${topInfo.reps}下（共${topInfo.totalSets}組）· 估1RM ${est1Rm}${displayUnit}`,
       });
     }
     return pts;

@@ -40,14 +40,21 @@ export type FocusArea = '胸' | '背' | '腿' | '肩' | '手臂' | '有氧' | '�
 
 export type WeightUnit = 'kg' | 'lb';
 
+export interface SingleSetRecord {
+  weightKg: number; // Normalized kg for volume & charts
+  inputWeight: number; // Raw weight entered in exercise's unit
+  reps: number;
+}
+
 export interface ExerciseSet {
   name: string;
-  weightKg: number; // Always stores normalized kg value for analytics/charts
-  inputWeight?: number; // Raw value entered by user in their chosen unit
+  weightKg: number; // Top-set (max) normalized kg value for analytics/charts
+  inputWeight?: number; // Top-set raw value entered by user in their chosen unit
   unit?: WeightUnit; // Defaults to 'kg' if omitted
   targetMuscle?: string; // Detailed muscle sub-group e.g. 上胸、背闊肌、股四頭肌
-  reps: number;
-  sets: number;
+  reps: number; // Top-set reps (or uniform reps for legacy logs)
+  sets: number; // Total number of sets
+  setDetails?: SingleSetRecord[]; // Individual set-by-set weight & reps (Set 1, Set 2...)
 }
 
 export interface FitnessLog {

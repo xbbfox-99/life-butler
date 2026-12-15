@@ -3,7 +3,8 @@ import { Check, Plus, Search, Trash2, X } from 'lucide-react';
 import {
   formatExerciseWeight,
   getAllExercises,
-  getDisplayWeight,
+  getExerciseTopSet,
+  getExerciseVolumeKg,
   loadCustomExercises,
   loadOnlineEncyclopedia,
   saveCustomExercise,
@@ -12,7 +13,13 @@ import {
 } from '../data/exerciseCatalog';
 import { formatDateLocal } from '../data/seedData';
 import { formatRelativeDays } from '../lib/aiSearch';
-import type { ExerciseSet, FitnessLog, FocusArea, WeightUnit } from '../types/butler';
+import type {
+  ExerciseSet,
+  FitnessLog,
+  FocusArea,
+  SingleSetRecord,
+  WeightUnit,
+} from '../types/butler';
 import { ExerciseIllustration } from './ExerciseIllustration';
 import { FitnessCharts } from './FitnessCharts';
 import { MuscleDiagram } from './MuscleDiagram';
@@ -81,16 +88,27 @@ const ROW_AREAS: FocusArea[] = ['胸', '背', '腿', '肩', '手臂', '核心', 
 const GUIDE_EQUIPMENTS = ['全部器械', '槓鈴', '啞鈴', '繩索', '徒手自重', '機械式', '史密斯機'];
 const ADD_CUSTOM_VALUE = '__ADD_CUSTOM__';
 
+interface DraftSetRow {
+  weight: string;
+  reps: string;
+}
+
 interface DraftExercise {
   area: FocusArea;
   name: string;
-  inputWeight: number;
   unit: WeightUnit;
   targetMuscle: string;
-  reps: number;
-  sets: number;
+  setRows: DraftSetRow[];
   addingCustom?: boolean;
   customDraftName?: string;
+}
+
+function makeDefaultSetRows(weight: number, reps: number, count: number): DraftSetRow[] {
+  const safeCount = Math.max(1, Math.min(8, count || 3));
+  return Array.from({ length: safeCount }, () => ({
+    weight: weight > 0 ? String(weight) : '',
+    reps: String(reps || 10),
+  }));
 }
 
 function getCardioMeta(log: FitnessLog) {
@@ -150,11 +168,9 @@ export function FitnessView({
     {
       area: '胸',
       name: '槓鈴臥推',
-      inputWeight: 75,
       unit: 'kg',
       targetMuscle: '胸大肌',
-      reps: 8,
-      sets: 4,
+      setRows: makeDefaultSetRows(60, 10, 3),
     },
   ]);
 
@@ -293,11 +309,9 @@ export function FitnessView({
       {
         area: sug.focusArea,
         name: sug.name,
-        inputWeight: sug.defaultWeight,
         unit: sug.defaultUnit,
         targetMuscle: sug.subMuscle,
-        reps: sug.defaultReps,
-        sets: sug.defaultSets,
+        setRows: makeDefaultSetRows(sug.defaultWeight, sug.defaultReps, sug.defaultSets),
       },
     ]);
     setShowAddSheet(true);
@@ -314,10 +328,10 @@ export function FitnessView({
               area: nextArea,
               name: first ? first.name : '',
               unit: first ? first.defaultUnit : item.unit,
-              inputWeight: first ? first.defaultWeight : item.inputWeight,
               targetMuscle: first ? first.subMuscle : '',
-              reps: first ? first.defaultReps : item.reps,
-              sets: first ? first.defaultSets : item.sets,
+              setRows: first
+                ? makeDefaultSetRows(first.defaultWeight, first.defaultReps, first.defaultSets)
+                : item.setRows,
               addingCustom: false,
             }
           : item
@@ -342,10 +356,10 @@ export function FitnessView({
               ...item,
               name: selectedValue,
               unit: found ? found.defaultUnit : item.unit,
-              inputWeight: found ? found.defaultWeight : item.inputWeight,
               targetMuscle: found ? found.subMuscle : item.targetMuscle,
-              reps: found ? found.defaultReps : item.reps,
-              sets: found ? found.defaultSets : item.sets,
+              setRows: found
+                ? makeDefaultSetRows(found.defaultWeight, found.defaultReps, found.defaultSets)
+                : item.setRows,
               addingCustom: false,
             }
           : item
@@ -378,6 +392,44 @@ export function FitnessView({
     setExercises((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
   }
 
+  function updateSetRow(exIdx: number, setIdx: number, patch: Partial<DraftSetRow>) {
+    setExercises((prev) =>
+      prev.map((item, i) =>
+        i === exIdx
+          ? {
+              ...item,
+              setRows: item.setRows.map((s, si) => (si === setIdx ? { ...s, ...patch } : s)),
+            }
+          : item
+      )
+    );
+  }
+
+  function addSetRow(exIdx: number) {
+    setExercises((prev) =>
+      prev.map((item, i) => {
+        if (i !== exIdx) return item;
+        const last = item.setRows[item.setRows.length - 1] || { weight: '20', reps: '10' };
+        return {
+          ...item,
+          setRows: [...item.setRows, { weight: last.weight, reps: last.reps }],
+        };
+      })
+    );
+  }
+
+  function removeSetRow(exIdx: number, setIdx: number) {
+    setExercises((prev) =>
+      prev.map((item, i) => {
+        if (i !== exIdx || item.setRows.length <= 1) return item;
+        return {
+          ...item,
+          setRows: item.setRows.filter((_, si) => si !== setIdx),
+        };
+      })
+    );
+  }
+
   function addExerciseRow() {
     const lastArea: FocusArea = exercises[exercises.length - 1]?.area || '胸';
     const opts = getExercisesForArea(lastArea);
@@ -387,11 +439,13 @@ export function FitnessView({
       {
         area: lastArea,
         name: defaultEx?.name || '',
-        inputWeight: defaultEx?.defaultWeight || 20,
         unit: defaultEx?.defaultUnit || 'kg',
         targetMuscle: defaultEx?.subMuscle || '',
-        reps: defaultEx?.defaultReps || 10,
-        sets: defaultEx?.defaultSets || 3,
+        setRows: makeDefaultSetRows(
+          defaultEx?.defaultWeight || 20,
+          defaultEx?.defaultReps || 10,
+          defaultEx?.defaultSets || 3
+        ),
       },
     ]);
   }
@@ -405,15 +459,38 @@ export function FitnessView({
     const validRows = exercises.filter((ex) => ex.name.trim().length > 0 && !ex.addingCustom);
     if (validRows.length === 0) return;
 
-    const validExercises: ExerciseSet[] = validRows.map((ex) => ({
-      name: ex.name.trim(),
-      inputWeight: ex.inputWeight,
-      unit: ex.unit,
-      weightKg: toKg(ex.inputWeight, ex.unit),
-      targetMuscle: ex.targetMuscle.trim() || undefined,
-      reps: ex.reps,
-      sets: ex.sets,
-    }));
+    const validExercises: ExerciseSet[] = validRows.map((ex) => {
+      const setDetails: SingleSetRecord[] = ex.setRows
+        .map((row) => {
+          const w = Number(row.weight) || 0;
+          const r = Number(row.reps) || 0;
+          return {
+            inputWeight: w,
+            weightKg: toKg(w, ex.unit),
+            reps: r,
+          };
+        })
+        .filter((s) => s.inputWeight > 0 || s.reps > 0);
+
+      const safeSets: SingleSetRecord[] =
+        setDetails.length > 0 ? setDetails : [{ inputWeight: 0, weightKg: 0, reps: 10 }];
+
+      const topSet = safeSets.reduce((best, cur) => {
+        if (cur.weightKg !== best.weightKg) return cur.weightKg > best.weightKg ? cur : best;
+        return cur.reps > best.reps ? cur : best;
+      }, safeSets[0]);
+
+      return {
+        name: ex.name.trim(),
+        inputWeight: topSet.inputWeight,
+        unit: ex.unit,
+        weightKg: topSet.weightKg,
+        targetMuscle: ex.targetMuscle.trim() || undefined,
+        reps: topSet.reps,
+        sets: safeSets.length,
+        setDetails: safeSets,
+      };
+    });
 
     const uniqueAreas = Array.from(new Set(validRows.map((r) => r.area)));
     const primaryArea: FocusArea = uniqueAreas[0] || '全身';
@@ -750,10 +827,7 @@ export function FitnessView({
             <div className="record-list">
               {filteredStrengthLogs.map((log) => {
                 const totalVolumeKg = Math.round(
-                  log.exercises.reduce(
-                    (sum, ex) => sum + getDisplayWeight(ex).kg * ex.reps * ex.sets,
-                    0
-                  )
+                  log.exercises.reduce((sum, ex) => sum + getExerciseVolumeKg(ex), 0)
                 );
                 return (
                   <article
@@ -786,13 +860,70 @@ export function FitnessView({
                     {log.exercises.length > 0 && (
                       <div className="exercise-list">
                         {log.exercises.map((ex, idx) => {
+                          const unit = ex.unit || 'kg';
+                          const details = ex.setDetails;
+                          const hasVariedSets =
+                            Boolean(details && details.length > 1) &&
+                            details!.some(
+                              (s) =>
+                                s.inputWeight !== details![0].inputWeight ||
+                                s.reps !== details![0].reps
+                            );
+                          const top = getExerciseTopSet(ex);
                           const weightLabel = formatExerciseWeight(ex);
+
+                          if (hasVariedSets && details) {
+                            return (
+                              <div
+                                key={`${log.id}-ex-${idx}`}
+                                className="exercise-row"
+                                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    gap: 8,
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 600 }}>{ex.name}</span>
+                                  <span className="exercise-metrics" style={{ fontSize: 12 }}>
+                                    最重 {top.value} {unit} · 共 {details.length} 組
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                  {details.map((s, si) => (
+                                    <span
+                                      key={si}
+                                      style={{
+                                        fontSize: 11.5,
+                                        padding: '2px 7px',
+                                        borderRadius: 7,
+                                        background: 'var(--surface)',
+                                        border: '1px solid var(--border)',
+                                        color: 'var(--ink-muted)',
+                                        fontVariantNumeric: 'tabular-nums',
+                                      }}
+                                    >
+                                      #{si + 1}{' '}
+                                      <strong style={{ color: 'var(--ink)' }}>
+                                        {s.inputWeight > 0 ? `${s.inputWeight}${unit}` : '徒手'}
+                                      </strong>{' '}
+                                      × {s.reps}下
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          }
+
                           return (
                             <div key={`${log.id}-ex-${idx}`} className="exercise-row">
                               <span>{ex.name}</span>
                               <span className="exercise-metrics">
                                 {weightLabel ? `${weightLabel} × ` : ''}
-                                {ex.reps}×{ex.sets}
+                                {top.reps}×{top.totalSets}
                               </span>
                             </div>
                           );
@@ -1081,68 +1212,156 @@ export function FitnessView({
                         </div>
                       )}
 
+                      {/* Unit toggle + Add Set bar */}
                       <div
                         style={{
-                          display: 'grid',
-                          gridTemplateColumns: '1fr auto 0.65fr 0.65fr',
-                          gap: 6,
+                          display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
                         }}
                       >
-                        <input
-                          type="number"
-                          step="0.5"
-                          className="input"
-                          style={{ padding: '8px 10px' }}
-                          placeholder="重量"
-                          value={ex.inputWeight}
-                          onChange={(e) =>
-                            updateExercise(idx, { inputWeight: Number(e.target.value) || 0 })
-                          }
-                        />
-                        <div className="unit-toggle" role="group" aria-label="重量單位">
-                          <button
-                            type="button"
-                            className={`unit-opt ${ex.unit === 'kg' ? 'active' : ''}`}
-                            onClick={() => updateExercise(idx, { unit: 'kg' })}
-                          >
-                            KG
-                          </button>
-                          <button
-                            type="button"
-                            className={`unit-opt ${ex.unit === 'lb' ? 'active' : ''}`}
-                            onClick={() => updateExercise(idx, { unit: 'lb' })}
-                          >
-                            LB
-                          </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
+                            單位
+                          </span>
+                          <div className="unit-toggle" role="group" aria-label="重量單位">
+                            <button
+                              type="button"
+                              className={`unit-opt ${ex.unit === 'kg' ? 'active' : ''}`}
+                              onClick={() => updateExercise(idx, { unit: 'kg' })}
+                            >
+                              KG
+                            </button>
+                            <button
+                              type="button"
+                              className={`unit-opt ${ex.unit === 'lb' ? 'active' : ''}`}
+                              onClick={() => updateExercise(idx, { unit: 'lb' })}
+                            >
+                              LB
+                            </button>
+                          </div>
                         </div>
-                        <input
-                          type="number"
-                          className="input"
-                          style={{ padding: '8px 8px' }}
-                          placeholder="下"
-                          value={ex.reps}
-                          onChange={(e) =>
-                            updateExercise(idx, { reps: Number(e.target.value) || 0 })
-                          }
-                        />
-                        <input
-                          type="number"
-                          className="input"
-                          style={{ padding: '8px 8px' }}
-                          placeholder="組"
-                          value={ex.sets}
-                          onChange={(e) =>
-                            updateExercise(idx, { sets: Number(e.target.value) || 0 })
-                          }
-                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
+                          onClick={() => addSetRow(idx)}
+                        >
+                          <Plus size={12} /> 新增一組
+                        </button>
                       </div>
 
-                      {ex.unit === 'lb' && ex.inputWeight > 0 && (
-                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                          自動換算：{ex.inputWeight} lb ≈ {toKg(ex.inputWeight, 'lb')} kg
+                      {/* Per-set rows (Set 1, Set 2, Set 3...) */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: '52px 1fr 0.8fr 30px',
+                            gap: 6,
+                            fontSize: 11,
+                            color: 'var(--ink-muted)',
+                            padding: '0 2px',
+                          }}
+                        >
+                          <span>組別</span>
+                          <span>重量 ({ex.unit.toUpperCase()})</span>
+                          <span>次數 (下)</span>
+                          <span />
                         </div>
-                      )}
+
+                        {ex.setRows.map((row, setIdx) => (
+                          <div
+                            key={setIdx}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '52px 1fr 0.8fr 30px',
+                              gap: 6,
+                              alignItems: 'center',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: 'var(--brand)',
+                                background: 'var(--brand-soft)',
+                                borderRadius: 8,
+                                textAlign: 'center',
+                                padding: '6px 4px',
+                              }}
+                            >
+                              第 {setIdx + 1} 組
+                            </span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.5"
+                              className="input"
+                              style={{ padding: '7px 10px' }}
+                              placeholder={ex.unit === 'lb' ? '20' : '40'}
+                              aria-label={`第 ${setIdx + 1} 組重量`}
+                              value={row.weight}
+                              onChange={(e) =>
+                                updateSetRow(idx, setIdx, { weight: e.target.value })
+                              }
+                            />
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              className="input"
+                              style={{ padding: '7px 10px' }}
+                              placeholder="10"
+                              aria-label={`第 ${setIdx + 1} 組次數`}
+                              value={row.reps}
+                              onChange={(e) =>
+                                updateSetRow(idx, setIdx, { reps: e.target.value })
+                              }
+                            />
+                            {ex.setRows.length > 1 ? (
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                style={{
+                                  border: 'none',
+                                  padding: 4,
+                                  color: 'var(--ink-faint)',
+                                  display: 'grid',
+                                  placeItems: 'center',
+                                }}
+                                onClick={() => removeSetRow(idx, setIdx)}
+                                aria-label={`移除第 ${setIdx + 1} 組`}
+                              >
+                                <X size={14} />
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {(() => {
+                        const maxRaw = ex.setRows.reduce(
+                          (m, r) => Math.max(m, Number(r.weight) || 0),
+                          0
+                        );
+                        const volKg = Math.round(
+                          ex.setRows.reduce(
+                            (sum, r) =>
+                              sum + toKg(Number(r.weight) || 0, ex.unit) * (Number(r.reps) || 0),
+                            0
+                          )
+                        );
+                        if (maxRaw <= 0) return null;
+                        return (
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                            共 {ex.setRows.length} 組 · 最重 {maxRaw} {ex.unit}
+                            {ex.unit === 'lb' ? ` (≈${toKg(maxRaw, 'lb')} kg)` : ''}
+                            {volKg > 0 ? ` · 容量 ${volKg.toLocaleString()} kg` : ''}
+                          </div>
+                        );
+                      })()}
                     </div>
                     );
                   })}

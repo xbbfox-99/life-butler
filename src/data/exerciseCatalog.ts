@@ -34,12 +34,30 @@ export function fromKg(kg: number, unit: WeightUnit = 'kg'): number {
   return unit === 'lb' ? Number((kg * KG_TO_LB).toFixed(1)) : Number(kg.toFixed(1));
 }
 
-export function getDisplayWeight(ex: ExerciseSet): {
+export function getExerciseTopSet(ex: ExerciseSet): {
   value: number;
   unit: WeightUnit;
   kg: number;
+  reps: number;
+  totalSets: number;
 } {
   const unit: WeightUnit = ex.unit || 'kg';
+  if (ex.setDetails && ex.setDetails.length > 0) {
+    const best = ex.setDetails.reduce((top, cur) => {
+      const topKg = top.weightKg > 0 ? top.weightKg : toKg(top.inputWeight, unit);
+      const curKg = cur.weightKg > 0 ? cur.weightKg : toKg(cur.inputWeight, unit);
+      if (curKg !== topKg) return curKg > topKg ? cur : top;
+      return cur.reps > top.reps ? cur : top;
+    }, ex.setDetails[0]);
+    const kg = best.weightKg > 0 ? best.weightKg : toKg(best.inputWeight, unit);
+    return {
+      value: best.inputWeight,
+      unit,
+      kg,
+      reps: best.reps,
+      totalSets: ex.setDetails.length,
+    };
+  }
   const raw =
     typeof ex.inputWeight === 'number'
       ? ex.inputWeight
@@ -47,7 +65,27 @@ export function getDisplayWeight(ex: ExerciseSet): {
         ? fromKg(ex.weightKg, 'lb')
         : ex.weightKg;
   const kg = ex.weightKg > 0 ? ex.weightKg : toKg(raw, unit);
-  return { value: raw, unit, kg };
+  return { value: raw, unit, kg, reps: ex.reps, totalSets: ex.sets };
+}
+
+export function getDisplayWeight(ex: ExerciseSet): {
+  value: number;
+  unit: WeightUnit;
+  kg: number;
+} {
+  const top = getExerciseTopSet(ex);
+  return { value: top.value, unit: top.unit, kg: top.kg };
+}
+
+export function getExerciseVolumeKg(ex: ExerciseSet): number {
+  const unit: WeightUnit = ex.unit || 'kg';
+  if (ex.setDetails && ex.setDetails.length > 0) {
+    return ex.setDetails.reduce((sum, s) => {
+      const kg = s.weightKg > 0 ? s.weightKg : toKg(s.inputWeight, unit);
+      return sum + kg * s.reps;
+    }, 0);
+  }
+  return getDisplayWeight(ex).kg * ex.reps * ex.sets;
 }
 
 export function formatExerciseWeight(ex: ExerciseSet): string {
