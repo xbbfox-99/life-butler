@@ -16,6 +16,7 @@ import type { ExerciseSet, FitnessLog, FocusArea, WeightUnit } from '../types/bu
 import { ExerciseIllustration } from './ExerciseIllustration';
 import { FitnessCharts } from './FitnessCharts';
 import { MuscleDiagram } from './MuscleDiagram';
+import { RestTimerCard, RestTimerMiniBar, useRestTimer } from './RestTimer';
 
 interface FitnessViewProps {
   logs: FitnessLog[];
@@ -118,6 +119,7 @@ export function FitnessView({
   onDeleteWorkout,
 }: FitnessViewProps) {
   const [subTab, setSubTab] = useState<'cardio' | 'strength' | 'guide'>('strength');
+  const restTimer = useRestTimer(90);
   const [activeArea, setActiveArea] = useState<'全部' | FocusArea>('全部');
   const [activeCardioType, setActiveCardioType] = useState<string>('全部');
   const [guideArea, setGuideArea] = useState<FocusArea>('胸');
@@ -710,6 +712,8 @@ export function FitnessView({
         </>
       ) : (
         <>
+          <RestTimerCard timer={restTimer} />
+
           <div className="summary-strip" aria-label="本月重訓統計">
             <div className="summary-cell">
               <span className="summary-num">{monthStrength.length}</span>
@@ -902,7 +906,7 @@ export function FitnessView({
         <div className="sheet-backdrop" onClick={() => setShowAddSheet(false)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-header">
-              <h3 className="sheet-title">記錄運動訓練</h3>
+              <h3 className="sheet-title">記錄重訓</h3>
               <button
                 type="button"
                 className="icon-btn"
@@ -912,6 +916,7 @@ export function FitnessView({
                 <X size={17} />
               </button>
             </div>
+            <RestTimerMiniBar timer={restTimer} />
             <form
               onSubmit={handleSubmit}
               style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
