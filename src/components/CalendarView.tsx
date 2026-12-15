@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDateLocal } from '../data/seedData';
+import { getTaiwanHoliday } from '../data/taiwanHolidays';
 import { formatRelativeDays } from '../lib/aiSearch';
 import { normalizeShiftSchedule } from '../lib/storage';
 import type {
@@ -280,6 +281,7 @@ export function CalendarView({
           {calendarCells.map((cell) => {
             const marks = dateMarkers.get(cell.dateStr);
             const hasWorkout = (marks?.fitCount || 0) > 0;
+            const holiday = getTaiwanHoliday(cell.dateStr);
             const isSelected = cell.dateStr === selectedDate;
             const isToday = cell.dateStr === todayStr;
             return (
@@ -288,9 +290,20 @@ export function CalendarView({
                 type="button"
                 className={`cal-cell ${cell.outside ? 'outside' : ''} ${
                   hasWorkout ? 'has-workout' : ''
-                } ${isToday ? 'today' : ''} ${isSelected ? 'selected' : ''}`}
+                } ${holiday ? 'is-holiday' : ''} ${isToday ? 'today' : ''} ${
+                  isSelected ? 'selected' : ''
+                }`}
+                title={holiday ? `${cell.dateStr} ${holiday.name}` : cell.dateStr}
                 onClick={() => setSelectedDate(cell.dateStr)}
               >
+                {holiday && (
+                  <span
+                    className={`cal-holiday-tag ${holiday.isMakeup ? 'makeup' : ''}`}
+                    aria-label={holiday.name}
+                  >
+                    {holiday.short}
+                  </span>
+                )}
                 {hasWorkout && (marks?.cal || marks?.daily) && (
                   <span className="cal-corner-dots">
                     {marks?.cal && <span className="cal-dot cal" />}
@@ -342,6 +355,24 @@ export function CalendarView({
               <span>
                 {selectedDate}（{formatRelativeDays(selectedDate)}）
               </span>
+              {(() => {
+                const h = getTaiwanHoliday(selectedDate);
+                if (!h) return null;
+                return (
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: '#FFE4E6',
+                      color: '#E11D48',
+                    }}
+                  >
+                    國定假日：{h.name}
+                  </span>
+                );
+              })()}
               {selectedDayShift && (
                 <span
                   style={{

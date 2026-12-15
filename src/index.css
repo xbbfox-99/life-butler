@@ -801,6 +801,31 @@ button {
   gap: 2.5px;
 }
 
+.cal-holiday-tag {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  color: #e11d48;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}
+
+.cal-holiday-tag.makeup {
+  color: #f43f5e;
+  opacity: 0.85;
+}
+
+.cal-cell.is-holiday:not(.selected):not(.has-workout) {
+  color: #e11d48;
+}
+
+.cal-cell.selected .cal-holiday-tag {
+  color: rgba(255, 255, 255, 0.92);
+}
+
 .cal-dots {
   display: flex;
   gap: 3px;
