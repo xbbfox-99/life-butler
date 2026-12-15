@@ -121,6 +121,54 @@ function makeDefaultSetRows(
   }));
 }
 
+function expandExerciseSetDetails(ex: ExerciseSet): SingleSetRecord[] {
+  const defaultUnit: WeightUnit = ex.unit || 'kg';
+  if (ex.setDetails && ex.setDetails.length > 0) {
+    return ex.setDetails.map((s) => ({
+      inputWeight: s.inputWeight,
+      unit: s.unit || defaultUnit,
+      weightKg: s.weightKg > 0 ? s.weightKg : toKg(s.inputWeight, s.unit || defaultUnit),
+      reps: s.reps,
+    }));
+  }
+  const rawW =
+    typeof ex.inputWeight === 'number' ? ex.inputWeight : ex.weightKg > 0 ? ex.weightKg : 0;
+  const wKg = ex.weightKg > 0 ? ex.weightKg : toKg(rawW, defaultUnit);
+  const count = Math.max(1, ex.sets || 1);
+  return Array.from({ length: count }, () => ({
+    inputWeight: rawW,
+    unit: defaultUnit,
+    weightKg: wKg,
+    reps: ex.reps || 10,
+  }));
+}
+
+function mergeExerciseSets(existing: ExerciseSet[], incoming: ExerciseSet[]): ExerciseSet[] {
+  const result: ExerciseSet[] = existing.map((e) => ({ ...e }));
+  for (const inc of incoming) {
+    const idx = result.findIndex((e) => e.name.trim() === inc.name.trim());
+    if (idx === -1) {
+      result.push(inc);
+      continue;
+    }
+    const combined = [...expandExerciseSetDetails(result[idx]), ...expandExerciseSetDetails(inc)];
+    const topSet = combined.reduce((best, cur) => {
+      if (cur.weightKg !== best.weightKg) return cur.weightKg > best.weightKg ? cur : best;
+      return cur.reps > best.reps ? cur : best;
+    }, combined[0]);
+    result[idx] = {
+      ...result[idx],
+      inputWeight: topSet.inputWeight,
+      unit: topSet.unit || result[idx].unit || inc.unit || 'kg',
+      weightKg: topSet.weightKg,
+      reps: topSet.reps,
+      sets: combined.length,
+      setDetails: combined,
+    };
+  }
+  return result;
+}
+
 function getCardioMeta(log: FitnessLog) {
   const sport = log.subFocus || log.exercises[0]?.name || '有氧運動';
   const ex0 = log.exercises[0];
@@ -160,6 +208,7 @@ export function FitnessView({
 
   const [detailExercise, setDetailExercise] = useState<ExerciseSuggestion | null>(null);
   const [detailVisualTab, setDetailVisualTab] = useState<'pose' | 'muscle'>('pose');
+  const [guideTargetDate, setGuideTargetDate] = useState(() => formatDateLocal(new Date()));
   const [customExercises, setCustomExercises] = useState<ExerciseSuggestion[]>(() =>
     loadCustomExercises()
   );
@@ -315,24 +364,80 @@ export function FitnessView({
     [sortedLogs]
   );
 
-  function openAddWithSuggestion(sug: ExerciseSuggestion) {
+  function mapLogToDraftExercises(log: FitnessLog): DraftExercise[] {
+    const fallbackArea: FocusArea = ROW_AREAS.includes(log.focusArea) ? log.focusArea : '全身';
+    if (log.exercises.length === 0) return [];
+    return log.exercises.map((ex) => {
+      const matched = allExercises.find((e) => e.name === ex.name);
+      const area: FocusArea =
+        matched && ROW_AREAS.includes(matched.focusArea) ? matched.focusArea : fallbackArea;
+      const defaultUnit: WeightUnit = ex.unit || 'kg';
+      let setRows: DraftSetRow[];
+      if (ex.setDetails && ex.setDetails.length > 0) {
+        setRows = ex.setDetails.map((s) => ({
+          weight: s.inputWeight > 0 ? String(s.inputWeight) : '',
+          unit: s.unit || defaultUnit,
+          reps: String(s.reps || 0),
+        }));
+      } else {
+        const rawWeight =
+          typeof ex.inputWeight === 'number'
+            ? ex.inputWeight
+            : ex.weightKg > 0
+              ? ex.weightKg
+              : 0;
+        setRows = makeDefaultSetRows(rawWeight, ex.reps || 10, ex.sets || 3, defaultUnit);
+      }
+      return {
+        area,
+        name: ex.name,
+        unit: defaultUnit,
+        targetMuscle: ex.targetMuscle || matched?.subMuscle || '',
+        setRows,
+      };
+    });
+  }
+
+  function openAddWithSuggestion(sug: ExerciseSuggestion, targetDate: string) {
+    const chosenDate = targetDate || formatDateLocal(new Date());
+    const sugArea: FocusArea = ROW_AREAS.includes(sug.focusArea) ? sug.focusArea : '全身';
+    const newDraft: DraftExercise = {
+      area: sugArea,
+      name: sug.name,
+      unit: sug.defaultUnit,
+      targetMuscle: sug.subMuscle,
+      setRows: makeDefaultSetRows(
+        sug.defaultWeight,
+        sug.defaultReps,
+        sug.defaultSets,
+        sug.defaultUnit
+      ),
+    };
+
+    const existingSameDay = strengthLogs.find((l) => l.workoutDate === chosenDate);
     setDetailExercise(null);
-    setEditingStrengthId(null);
-    setTitle(`${sug.focusArea}訓練`);
-    setExercises([
-      {
-        area: sug.focusArea,
-        name: sug.name,
-        unit: sug.defaultUnit,
-        targetMuscle: sug.subMuscle,
-        setRows: makeDefaultSetRows(
-          sug.defaultWeight,
-          sug.defaultReps,
-          sug.defaultSets,
-          sug.defaultUnit
-        ),
-      },
-    ]);
+
+    if (existingSameDay) {
+      setEditingStrengthId(existingSameDay.id);
+      setTitle(existingSameDay.title);
+      setWorkoutDate(existingSameDay.workoutDate);
+      setDurationMin(String(existingSameDay.durationMin || 55));
+      setBodyWeightKg(
+        typeof existingSameDay.bodyWeightKg === 'number'
+          ? String(existingSameDay.bodyWeightKg)
+          : ''
+      );
+      setNotes(existingSameDay.notes || '');
+      setExercises([...mapLogToDraftExercises(existingSameDay), newDraft]);
+    } else {
+      setEditingStrengthId(null);
+      setTitle(`${sugArea}訓練`);
+      setWorkoutDate(chosenDate);
+      setDurationMin('55');
+      setBodyWeightKg('');
+      setNotes('');
+      setExercises([newDraft]);
+    }
     setShowAddSheet(true);
   }
 
@@ -689,7 +794,38 @@ export function FitnessView({
       notes: notes.trim() || undefined,
     };
 
-    if (editingStrengthId) {
+    const sameDayOther = strengthLogs.find(
+      (l) => l.workoutDate === workoutDate && l.id !== editingStrengthId
+    );
+
+    if (sameDayOther) {
+      // Merge into the existing strength workout for that date so same-day training stays ONE record
+      const mergedExercises = mergeExerciseSets(sameDayOther.exercises, validExercises);
+      const mergedNotes =
+        [sameDayOther.notes, notes.trim()]
+          .filter((s): s is string => Boolean(s && s.trim()))
+          .filter((v, i, arr) => arr.indexOf(v) === i)
+          .join(' / ') || undefined;
+      const mergedTitle =
+        title.trim() && title.trim() !== autoTitle
+          ? title.trim()
+          : sameDayOther.title || autoTitle;
+
+      const mergedPayload: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'> = {
+        title: mergedTitle,
+        workoutDate,
+        focusArea: sameDayOther.focusArea || primaryArea,
+        durationMin: Math.max(sameDayOther.durationMin || 0, Number(durationMin) || 45),
+        bodyWeightKg: bodyWeightKg ? Number(bodyWeightKg) : sameDayOther.bodyWeightKg,
+        exercises: mergedExercises,
+        notes: mergedNotes,
+      };
+
+      onUpdateWorkout(sameDayOther.id, mergedPayload);
+      if (editingStrengthId) {
+        onDeleteWorkout(editingStrengthId);
+      }
+    } else if (editingStrengthId) {
       onUpdateWorkout(editingStrengthId, payload);
     } else {
       onAddWorkout(payload);
@@ -699,6 +835,19 @@ export function FitnessView({
     setNotes('');
     setShowAddSheet(false);
     setSubTab('strength');
+  }
+
+  function loadExistingDayIntoDraft(existing: FitnessLog) {
+    setEditingStrengthId(existing.id);
+    setTitle(existing.title);
+    setDurationMin(String(existing.durationMin || 55));
+    setBodyWeightKg(
+      typeof existing.bodyWeightKg === 'number' ? String(existing.bodyWeightKg) : bodyWeightKg
+    );
+    setNotes(
+      [existing.notes, notes.trim()].filter(Boolean).join(' / ')
+    );
+    setExercises((prev) => [...mapLogToDraftExercises(existing), ...prev]);
   }
 
   function confirmAddCustomCardio() {
@@ -1241,13 +1390,49 @@ export function FitnessView({
               <p className="record-notes">{detailExercise.tip}</p>
             )}
 
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => openAddWithSuggestion(detailExercise)}
+            <div
+              style={{
+                background: 'var(--surface-subtle)',
+                borderRadius: 14,
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
             >
-              加入今日訓練
-            </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <label
+                  htmlFor="guide-target-date"
+                  style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)', flexShrink: 0 }}
+                >
+                  加入訓練日期
+                </label>
+                <input
+                  id="guide-target-date"
+                  type="date"
+                  className="input"
+                  style={{ width: 'auto', minWidth: 150, padding: '6px 10px', background: 'var(--surface)' }}
+                  value={guideTargetDate}
+                  onChange={(e) => setGuideTargetDate(e.target.value)}
+                />
+              </div>
+              {(() => {
+                const existingDay = strengthLogs.find((l) => l.workoutDate === guideTargetDate);
+                if (!existingDay) return null;
+                return (
+                  <div style={{ fontSize: 12, color: 'var(--brand)', fontWeight: 600 }}>
+                    ✓ {guideTargetDate} 已有重訓紀錄（{existingDay.exercises.length} 個動作），加入後會合併為同一筆！
+                  </div>
+                );
+              })()}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openAddWithSuggestion(detailExercise, guideTargetDate)}
+              >
+                加入訓練
+              </button>
+            </div>
 
             <div className="section-meta" style={{ textAlign: 'center', fontSize: 11 }}>
               動作動畫與圖解資料來源：GymVisual / fitness.xingshuwen.com（線上載入）
@@ -1302,6 +1487,40 @@ export function FitnessView({
                   />
                 </div>
               </div>
+
+              {(() => {
+                const sameDay = strengthLogs.find(
+                  (l) => l.workoutDate === workoutDate && l.id !== editingStrengthId
+                );
+                if (!sameDay) return null;
+                return (
+                  <div
+                    style={{
+                      background: 'var(--brand-soft)',
+                      border: '1px solid color-mix(in srgb, var(--brand) 25%, transparent)',
+                      borderRadius: 12,
+                      padding: '8px 11px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: 12, color: 'var(--brand)', fontWeight: 600 }}>
+                      {workoutDate} 已有重訓紀錄（{sameDay.exercises.length} 個動作），儲存後將自動合併為同一筆
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ minHeight: 26, padding: '0 9px', fontSize: 11, background: 'var(--surface)' }}
+                      onClick={() => loadExistingDayIntoDraft(sameDay)}
+                    >
+                      載入當天動作一起編輯
+                    </button>
+                  </div>
+                );
+              })()}
 
               <div className="grid-2">
                 <div className="field">
