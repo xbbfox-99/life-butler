@@ -117,6 +117,7 @@ export async function getStravaDarkStyle(showLabels: boolean): Promise<StyleSpec
         delete layer.layout['icon-size'];
         layer.layout['text-anchor'] = 'center';
         layer.layout['text-offset'] = [0, 0];
+        layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 12, 8.5, 15, 10];
         layer.layout['text-field'] = [
           'coalesce',
           ['get', 'name:zh-Hant'],
@@ -127,9 +128,9 @@ export async function getStravaDarkStyle(showLabels: boolean): Promise<StyleSpec
       }
       layer.paint = {
         ...(layer.paint || {}),
-        'text-color': '#74E0AE',
-        'text-halo-color': '#132620',
-        'text-halo-width': 1.5,
+        'text-color': 'rgba(116, 224, 174, 0.85)',
+        'text-halo-color': 'rgba(19, 38, 32, 0.9)',
+        'text-halo-width': 1.1,
       };
       layers.push(layer);
       continue;
@@ -155,32 +156,50 @@ export async function getStravaDarkStyle(showLabels: boolean): Promise<StyleSpec
       }
 
       if (sl === 'park' || id.includes('park')) {
+        if (layer.layout) {
+          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 12, 8.5, 15, 10];
+        }
         layer.paint = {
           ...(layer.paint || {}),
-          'text-color': '#74E0AE',
-          'text-halo-color': '#122620',
-          'text-halo-width': 1.5,
+          'text-color': 'rgba(116, 224, 174, 0.85)',
+          'text-halo-color': 'rgba(18, 38, 32, 0.9)',
+          'text-halo-width': 1.1,
         };
       } else if (sl === 'water_name' || id.includes('water')) {
+        if (layer.layout) {
+          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 12, 8, 15, 9.5];
+        }
         layer.paint = {
           ...(layer.paint || {}),
-          'text-color': '#7AB8E8',
-          'text-halo-color': '#112233',
-          'text-halo-width': 1.4,
+          'text-color': 'rgba(122, 184, 232, 0.8)',
+          'text-halo-color': 'rgba(17, 34, 51, 0.9)',
+          'text-halo-width': 1.0,
         };
       } else if (sl === 'transportation_name' || id.includes('road') || id.includes('street') || id.includes('highway')) {
+        if (layer.layout) {
+          const isMajor = id.includes('major');
+          layer.layout['text-size'] = isMajor
+            ? ['interpolate', ['linear'], ['zoom'], 12, 8.5, 14, 9.5, 16, 10.5]
+            : ['interpolate', ['linear'], ['zoom'], 13, 8, 15, 9, 17, 10];
+          if (layer.layout['symbol-placement'] === 'line') {
+            layer.layout['symbol-spacing'] = 360;
+          }
+        }
         layer.paint = {
           ...(layer.paint || {}),
-          'text-color': '#E2E8F0',
-          'text-halo-color': '#151B24',
-          'text-halo-width': 1.6,
+          'text-color': 'rgba(203, 213, 225, 0.78)',
+          'text-halo-color': 'rgba(21, 27, 36, 0.88)',
+          'text-halo-width': 1.1,
         };
       } else {
+        if (layer.layout) {
+          layer.layout['text-size'] = ['interpolate', ['linear'], ['zoom'], 10, 8.5, 14, 9.5];
+        }
         layer.paint = {
           ...(layer.paint || {}),
-          'text-color': '#CBD5E1',
-          'text-halo-color': '#151B24',
-          'text-halo-width': 1.5,
+          'text-color': 'rgba(203, 213, 225, 0.7)',
+          'text-halo-color': 'rgba(21, 27, 36, 0.88)',
+          'text-halo-width': 1.1,
         };
       }
       layers.push(layer);
