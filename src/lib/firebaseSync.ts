@@ -264,6 +264,9 @@ interface CloudPreferencesDoc {
   aiProvider?: 'local' | 'gemini' | 'openai';
   geminiApiKey?: string;
   openaiApiKey?: string;
+  garminWorkerUrl?: string;
+  garminSyncPin?: string;
+  garminLastSyncedAt?: string;
   customExercisesJson?: string;
   customCardioJson?: string;
   updatedAt?: string;
@@ -407,6 +410,9 @@ export async function syncWithFirestore(
       aiProvider: remotePref.aiProvider || localSettings.aiProvider,
       geminiApiKey: remotePref.geminiApiKey ?? localSettings.geminiApiKey,
       openaiApiKey: remotePref.openaiApiKey ?? localSettings.openaiApiKey,
+      garminWorkerUrl: remotePref.garminWorkerUrl ?? localSettings.garminWorkerUrl,
+      garminSyncPin: remotePref.garminSyncPin ?? localSettings.garminSyncPin,
+      garminLastSyncedAt: remotePref.garminLastSyncedAt ?? localSettings.garminLastSyncedAt,
     };
     try {
       if (remotePref.customExercisesJson) {
@@ -419,7 +425,19 @@ export async function syncWithFirestore(
       // ignore
     }
   } else {
-    await pushPreferencesToFirestore(uid, localSettings);
+    // Also adopt cloud Garmin URL/PIN if local is blank
+    if (
+      remotePref &&
+      !localSettings.garminWorkerUrl &&
+      remotePref.garminWorkerUrl
+    ) {
+      settingsPatch = {
+        garminWorkerUrl: remotePref.garminWorkerUrl,
+        garminSyncPin: remotePref.garminSyncPin ?? localSettings.garminSyncPin,
+        garminLastSyncedAt: remotePref.garminLastSyncedAt ?? localSettings.garminLastSyncedAt,
+      };
+    }
+    await pushPreferencesToFirestore(uid, { ...localSettings, ...settingsPatch });
   }
 
   return { data: mergedData, settingsPatch };
@@ -494,6 +512,9 @@ export async function pushPreferencesToFirestore(
     aiProvider: settings.aiProvider,
     geminiApiKey: settings.geminiApiKey,
     openaiApiKey: settings.openaiApiKey,
+    garminWorkerUrl: settings.garminWorkerUrl || '',
+    garminSyncPin: settings.garminSyncPin || '',
+    garminLastSyncedAt: settings.garminLastSyncedAt || '',
     customExercisesJson,
     customCardioJson,
     updatedAt: new Date().toISOString(),
@@ -579,6 +600,9 @@ export function subscribeCloudData(
         aiProvider: p.aiProvider,
         geminiApiKey: p.geminiApiKey,
         openaiApiKey: p.openaiApiKey,
+        garminWorkerUrl: p.garminWorkerUrl,
+        garminSyncPin: p.garminSyncPin,
+        garminLastSyncedAt: p.garminLastSyncedAt,
       });
     })
   );

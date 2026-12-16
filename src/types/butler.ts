@@ -111,6 +111,9 @@ export interface AppSettings {
   openaiApiKey: string;
   supabaseUrl: string;
   supabaseAnonKey: string;
+  garminWorkerUrl?: string;
+  garminSyncPin?: string;
+  garminLastSyncedAt?: string;
 }
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';

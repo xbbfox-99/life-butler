@@ -75,6 +75,9 @@ export function loadSettings(): AppSettings {
     openaiApiKey: envOpenAiKey,
     supabaseUrl: envSupabaseUrl,
     supabaseAnonKey: envSupabaseKey,
+    garminWorkerUrl: '',
+    garminSyncPin: '',
+    garminLastSyncedAt: '',
   };
 
   try {
@@ -86,6 +89,9 @@ export function loadSettings(): AppSettings {
       ...saved,
       supabaseUrl: saved.supabaseUrl || envSupabaseUrl,
       supabaseAnonKey: saved.supabaseAnonKey || envSupabaseKey,
+      garminWorkerUrl: saved.garminWorkerUrl || '',
+      garminSyncPin: saved.garminSyncPin || '',
+      garminLastSyncedAt: saved.garminLastSyncedAt || '',
     };
   } catch {
     return defaults;

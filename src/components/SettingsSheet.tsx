@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Cloud,
   Download,
@@ -10,9 +11,11 @@ import {
   Sparkles,
   Sun,
   Upload,
+  Watch,
   X,
 } from 'lucide-react';
 import type { CloudUserInfo } from '../lib/firebaseSync';
+import { testGarminWorkerConnection, type GarminHealthResult } from '../lib/garminSync';
 import { exportButlerJson, parseImportedJson } from '../lib/storage';
 import type { AiProvider, AppSettings, ButlerData, SyncStatus } from '../types/butler';
 
@@ -23,10 +26,12 @@ interface SettingsSheetProps {
   firebaseReady: boolean;
   authBusy: boolean;
   syncStatus: SyncStatus;
+  garminSyncBusy: boolean;
   onUpdateSettings: (next: AppSettings) => void;
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onManualSync: () => Promise<void>;
+  onSyncGarmin: (opts?: { limit?: number }) => Promise<void>;
   onImportData: (next: ButlerData) => void;
   onResetDemo: () => void;
   onClose: () => void;
@@ -63,20 +68,38 @@ export function SettingsSheet({
   firebaseReady,
   authBusy,
   syncStatus,
+  garminSyncBusy,
   onUpdateSettings,
   onGoogleSignIn,
   onGoogleSignOut,
   onManualSync,
+  onSyncGarmin,
   onImportData,
   onResetDemo,
   onClose,
   onNotify,
 }: SettingsSheetProps) {
   const [syncBusy, setSyncBusy] = useState(false);
+  const [garminTestBusy, setGarminTestBusy] = useState(false);
+  const [garminTestResult, setGarminTestResult] = useState<GarminHealthResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   function updateField<K extends keyof AppSettings>(key: K, val: AppSettings[K]) {
     onUpdateSettings({ ...settings, [key]: val });
+  }
+
+  async function handleTestGarmin() {
+    setGarminTestBusy(true);
+    setGarminTestResult(null);
+    try {
+      const res = await testGarminWorkerConnection(
+        settings.garminWorkerUrl || '',
+        settings.garminSyncPin || ''
+      );
+      setGarminTestResult(res);
+    } finally {
+      setGarminTestBusy(false);
+    }
   }
 
   async function handleSyncClick() {
@@ -261,6 +284,106 @@ export function SettingsSheet({
               <strong>尚未綁定 Firebase 專案：</strong>完成一次性免費 Firebase 建立後，系統會自動把連線設定內建到網站中，之後手機與電腦就能直接一鍵 Google 登入，完全免填 API。
             </div>
           )}
+        </section>
+
+        {/* Garmin Connect Sync (Cloudflare Worker) */}
+        <section
+          style={{
+            borderTop: '1px solid var(--border)',
+            paddingTop: 14,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+            <Watch size={16} style={{ color: 'var(--brand)' }} /> Garmin 手錶即時同步（Cloudflare Worker）
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+            填入你的免費 Cloudflare Worker 網址與同步密碼後，就能在「有氧運動」一鍵拉取手錶紀錄。Garmin API 金鑰只保存在你的 Cloudflare 密鑰裡，不會外洩。
+          </div>
+
+          <div className="field">
+            <label htmlFor="garmin-worker-url">Worker 網址</label>
+            <input
+              id="garmin-worker-url"
+              type="url"
+              className="input"
+              placeholder="https://garmin-sync.你的帳號.workers.dev"
+              value={settings.garminWorkerUrl || ''}
+              onChange={(e) => {
+                setGarminTestResult(null);
+                updateField('garminWorkerUrl', e.target.value);
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="garmin-sync-pin">
+              同步密碼 (SYNC_PIN)（{cloudUser ? '自動跟隨 Google 帳號同步' : '僅存於本機'}）
+            </label>
+            <input
+              id="garmin-sync-pin"
+              type="password"
+              className="input"
+              placeholder="你在 Cloudflare Worker 設定的 SYNC_PIN"
+              value={settings.garminSyncPin || ''}
+              onChange={(e) => {
+                setGarminTestResult(null);
+                updateField('garminSyncPin', e.target.value);
+              }}
+            />
+          </div>
+
+          {garminTestResult && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 7,
+                padding: '9px 12px',
+                borderRadius: 12,
+                fontSize: 12.5,
+                lineHeight: 1.45,
+                background: garminTestResult.ok ? 'var(--fit-soft)' : 'rgba(239, 68, 68, 0.1)',
+                color: garminTestResult.ok ? 'var(--fit-accent)' : 'var(--danger)',
+              }}
+            >
+              {garminTestResult.ok ? (
+                <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              ) : (
+                <AlertCircle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+              )}
+              <span>{garminTestResult.message}</span>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleTestGarmin()}
+              disabled={garminTestBusy || !(settings.garminWorkerUrl || '').trim()}
+            >
+              {garminTestBusy ? '測試中…' : '測試連線'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void onSyncGarmin({ limit: 30 })}
+              disabled={garminSyncBusy || !(settings.garminWorkerUrl || '').trim()}
+            >
+              <RefreshCw size={13} /> {garminSyncBusy ? '同步中…' : '同步最近 30 筆'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void onSyncGarmin({ limit: 100 })}
+              disabled={garminSyncBusy || !(settings.garminWorkerUrl || '').trim()}
+            >
+              補抓最近 100 筆
+            </button>
+          </div>
         </section>
 
         {/* Appearance */}

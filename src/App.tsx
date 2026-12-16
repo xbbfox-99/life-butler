@@ -32,6 +32,10 @@ import {
   type DeletedMap,
 } from './lib/firebaseSync';
 import {
+  fetchGarminCardioLogs,
+  mergeGarminCardioLogs,
+} from './lib/garminSync';
+import {
   generateId,
   loadLocalData,
   loadSettings,
@@ -57,6 +61,7 @@ export default function App() {
   const [cloudUser, setCloudUser] = useState<CloudUserInfo | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [authBusy, setAuthBusy] = useState(false);
+  const [garminSyncBusy, setGarminSyncBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -176,6 +181,9 @@ export default function App() {
               aiProvider: prefs.aiProvider || prev.aiProvider,
               geminiApiKey: prefs.geminiApiKey ?? prev.geminiApiKey,
               openaiApiKey: prefs.openaiApiKey ?? prev.openaiApiKey,
+              garminWorkerUrl: prefs.garminWorkerUrl ?? prev.garminWorkerUrl,
+              garminSyncPin: prefs.garminSyncPin ?? prev.garminSyncPin,
+              garminLastSyncedAt: prefs.garminLastSyncedAt ?? prev.garminLastSyncedAt,
             }));
             window.setTimeout(() => {
               applyingRemoteRef.current = false;
@@ -231,6 +239,57 @@ export default function App() {
       notify(err instanceof Error ? err.message : '雲端同步失敗');
     }
   }, [cloudUser, notify]);
+
+  const handleSyncGarmin = useCallback(
+    async (opts?: { limit?: number }) => {
+      const workerUrl = (settingsRef.current.garminWorkerUrl || '').trim();
+      const syncPin = (settingsRef.current.garminSyncPin || '').trim();
+      if (!workerUrl) {
+        setShowSettings(true);
+        notify('請先在設定頁填入 Cloudflare Worker 網址');
+        return;
+      }
+      setGarminSyncBusy(true);
+      try {
+        const res = await fetchGarminCardioLogs(workerUrl, syncPin, {
+          limit: opts?.limit ?? 30,
+        });
+        const { mergedLogs, addedCount } = mergeGarminCardioLogs(
+          dataRef.current.fitnessLogs,
+          res.logs
+        );
+        const nextSettings: AppSettings = {
+          ...settingsRef.current,
+          garminLastSyncedAt: res.syncedAt,
+        };
+        setSettings(nextSettings);
+
+        if (addedCount > 0) {
+          markUserEdited();
+          const nextData: ButlerData = {
+            ...dataRef.current,
+            fitnessLogs: mergedLogs,
+          };
+          setData(nextData);
+          void pushUpdate(nextData);
+          notify(`已從 Garmin 同步 ${addedCount} 筆新有氧紀錄！`);
+        } else if (res.totalFetched === 0) {
+          notify('Garmin 帳號目前查無活動紀錄');
+        } else {
+          notify(`Garmin 已是最新狀態（檢查 ${res.logs.length} 筆有氧，無新紀錄）`);
+        }
+
+        if (cloudUser) {
+          void pushPreferencesToFirestore(cloudUser.uid, nextSettings).catch(() => {});
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Garmin 同步失敗');
+      } finally {
+        setGarminSyncBusy(false);
+      }
+    },
+    [cloudUser, notify, pushUpdate]
+  );
 
   async function handleGoogleSignIn() {
     if (!firebaseReady) {
@@ -538,6 +597,11 @@ export default function App() {
           <FitnessView
             logs={data.fitnessLogs}
             highlightId={highlightId}
+            garminConfigured={Boolean((settings.garminWorkerUrl || '').trim())}
+            garminLastSyncedAt={settings.garminLastSyncedAt}
+            garminSyncBusy={garminSyncBusy}
+            onSyncGarmin={handleSyncGarmin}
+            onOpenSettings={() => setShowSettings(true)}
             onAddWorkout={handleAddWorkout}
             onUpdateWorkout={handleUpdateWorkout}
             onDeleteWorkout={handleDeleteWorkout}
@@ -603,10 +667,12 @@ export default function App() {
           firebaseReady={firebaseReady}
           authBusy={authBusy}
           syncStatus={syncStatus}
+          garminSyncBusy={garminSyncBusy}
           onUpdateSettings={handleUpdateSettings}
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleSignOut={handleGoogleSignOut}
           onManualSync={runManualSync}
+          onSyncGarmin={handleSyncGarmin}
           onImportData={(imported) => {
             markUserEdited();
             setData(imported);

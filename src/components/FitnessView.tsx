@@ -6,8 +6,11 @@ import {
   ChevronUp,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
+  Settings,
   Trash2,
+  Watch,
   X,
 } from 'lucide-react';
 import {
@@ -39,6 +42,11 @@ import { RestTimerCard, RestTimerMiniBar, useRestTimer } from './RestTimer';
 interface FitnessViewProps {
   logs: FitnessLog[];
   highlightId: string | null;
+  garminConfigured: boolean;
+  garminLastSyncedAt?: string;
+  garminSyncBusy: boolean;
+  onSyncGarmin: (opts?: { limit?: number }) => Promise<void>;
+  onOpenSettings: () => void;
   onAddWorkout: (log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onUpdateWorkout: (id: string, log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onDeleteWorkout: (id: string) => void;
@@ -201,6 +209,11 @@ function getCardioMeta(log: FitnessLog) {
 export function FitnessView({
   logs,
   highlightId,
+  garminConfigured,
+  garminLastSyncedAt,
+  garminSyncBusy,
+  onSyncGarmin,
+  onOpenSettings,
   onAddWorkout,
   onUpdateWorkout,
   onDeleteWorkout,
@@ -1069,6 +1082,97 @@ export function FitnessView({
         </>
       ) : subTab === 'cardio' ? (
         <>
+          <div
+            className="card"
+            style={{
+              padding: '10px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 10,
+                  background: 'var(--brand-soft)',
+                  color: 'var(--brand)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Watch size={16} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.25 }}>
+                  Garmin 手錶有氧同步
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {garminConfigured
+                    ? garminLastSyncedAt
+                      ? `上次同步：${new Date(garminLastSyncedAt).toLocaleString('zh-TW', {
+                          month: 'numeric',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false,
+                        })}`
+                      : '已連線 · 點擊右側立即拉取最新紀錄'
+                    : '串接你的 Cloudflare Worker 即可一鍵同步'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {garminConfigured ? (
+                <>
+                  <button
+                    type="button"
+                    id="btn-sync-garmin"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void onSyncGarmin({ limit: 30 })}
+                    disabled={garminSyncBusy}
+                    style={{ gap: 5 }}
+                  >
+                    <RefreshCw
+                      size={13}
+                      style={
+                        garminSyncBusy
+                          ? { animation: 'spin 0.9s linear infinite' }
+                          : undefined
+                      }
+                    />
+                    {garminSyncBusy ? '同步中…' : '同步 Garmin'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onOpenSettings}
+                    aria-label="Garmin 連線設定"
+                    title="Garmin 連線設定"
+                    style={{ padding: '7px 9px' }}
+                  >
+                    <Settings size={14} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  id="btn-setup-garmin"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onOpenSettings}
+                >
+                  <Settings size={13} /> 設定連線
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="summary-strip" aria-label="本月有氧運動統計">
             <div className="summary-cell">
               <span className="summary-num">{monthCardio.length}</span>
@@ -1103,6 +1207,7 @@ export function FitnessView({
             <div className="record-list">
               {filteredCardioLogs.map((log) => {
                 const meta = getCardioMeta(log);
+                const isGarmin = log.id.startsWith('garmin-');
                 return (
                   <article
                     key={log.id}
@@ -1112,6 +1217,18 @@ export function FitnessView({
                       <div>
                         <div className="record-meta" style={{ marginBottom: 4 }}>
                           <span className="badge badge-fit">{meta.sport}</span>
+                          {isGarmin && (
+                            <span
+                              className="badge"
+                              style={{
+                                background: 'var(--brand-soft)',
+                                color: 'var(--brand)',
+                                fontSize: 10.5,
+                              }}
+                            >
+                              Garmin
+                            </span>
+                          )}
                           <span>
                             {log.workoutDate}（{formatRelativeDays(log.workoutDate)}）
                           </span>
