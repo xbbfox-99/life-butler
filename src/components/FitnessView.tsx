@@ -47,6 +47,7 @@ interface FitnessViewProps {
   garminLastSyncedAt?: string;
   garminSyncBusy: boolean;
   onSyncGarmin: (opts?: { limit?: number }) => Promise<void>;
+  onLoadGarminSeries: (logId: string) => Promise<void>;
   onOpenSettings: () => void;
   onAddWorkout: (log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
   onUpdateWorkout: (id: string, log: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'>) => void;
@@ -214,6 +215,7 @@ export function FitnessView({
   garminLastSyncedAt,
   garminSyncBusy,
   onSyncGarmin,
+  onLoadGarminSeries,
   onOpenSettings,
   onAddWorkout,
   onUpdateWorkout,
@@ -244,6 +246,23 @@ export function FitnessView({
   const [showCardioSheet, setShowCardioSheet] = useState(false);
   const [editingCardioId, setEditingCardioId] = useState<string | null>(null);
   const [expandedLogIds, setExpandedLogIds] = useState<Record<string, boolean>>({});
+  const [loadingSeriesIds, setLoadingSeriesIds] = useState<Record<string, boolean>>({});
+  const [seriesErrorMap, setSeriesErrorMap] = useState<Record<string, string | null>>({});
+
+  async function triggerLoadGarminSeries(logId: string) {
+    setLoadingSeriesIds((prev) => ({ ...prev, [logId]: true }));
+    setSeriesErrorMap((prev) => ({ ...prev, [logId]: null }));
+    try {
+      await onLoadGarminSeries(logId);
+    } catch (err) {
+      setSeriesErrorMap((prev) => ({
+        ...prev,
+        [logId]: err instanceof Error ? err.message : '無法載入運動變化圖',
+      }));
+    } finally {
+      setLoadingSeriesIds((prev) => ({ ...prev, [logId]: false }));
+    }
+  }
 
   function toggleExpandLog(id: string) {
     setExpandedLogIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -1324,7 +1343,18 @@ export function FitnessView({
                       </div>
                     )}
 
-                    {isExpanded && gm && <GarminMetricsPanel metrics={gm} />}
+                    {isExpanded && gm && (
+                      <GarminMetricsPanel
+                        title={log.title}
+                        workoutDate={log.workoutDate}
+                        metrics={gm}
+                        sportName={meta.sport}
+                        canLoadSeries={garminConfigured}
+                        loadingSeries={Boolean(loadingSeriesIds[log.id])}
+                        seriesError={seriesErrorMap[log.id] || null}
+                        onLoadSeries={() => void triggerLoadGarminSeries(log.id)}
+                      />
+                    )}
 
                     {log.notes && !isExpanded && <p className="record-notes">{log.notes}</p>}
                   </article>

@@ -18,6 +18,8 @@ const TOKEN_ENDPOINT =
   `${GARMIN_BASE_URL}/personalapitoken-service/personal-api/personal-api-key/token`;
 const ACTIVITIES_ENDPOINT =
   `${GARMIN_BASE_URL}/activitylist-service/activities/search/activities`;
+const DOWNLOAD_FIT_ENDPOINT =
+  `${GARMIN_BASE_URL}/download-service/files/activity`;
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://xbbfox-99.github.io',
@@ -299,6 +301,36 @@ function normalizeActivity(raw) {
   };
 }
 
+async function fetchGarminActivityFit(env, activityId) {
+  const url = `${DOWNLOAD_FIT_ENDPOINT}/${encodeURIComponent(activityId)}`;
+
+  const doFetch = async (jwt) =>
+    fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        Accept: '*/*',
+      },
+    });
+
+  let jwt = await getGarminBearerToken(env, false);
+  let res = await doFetch(jwt);
+
+  if (res.status === 401) {
+    jwt = await getGarminBearerToken(env, true);
+    res = await doFetch(jwt);
+  }
+
+  if (!res.ok) {
+    const errText = (await res.text().catch(() => '')).slice(0, 200);
+    throw new Error(
+      `下載 Garmin FIT 檔失敗 (HTTP ${res.status})${errText ? `：${errText}` : ''}`
+    );
+  }
+
+  return res.arrayBuffer();
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -319,7 +351,7 @@ export default {
         {
           ok: true,
           service: 'lifebutler-garmin-proxy',
-          version: 2,
+          version: 3,
           configured,
           pinProtected,
           pinVerified: pinOk,
@@ -368,6 +400,49 @@ export default {
           {
             ok: false,
             error: err instanceof Error ? err.message : 'Garmin 同步發生未知錯誤',
+          },
+          502,
+          request,
+          env
+        );
+      }
+    }
+
+    if (path === '/activity-fit') {
+      if (!verifyPin(request, env)) {
+        return jsonResponse(
+          { ok: false, error: '同步密碼 (SYNC_PIN) 不正確，請檢查設定。' },
+          401,
+          request,
+          env
+        );
+      }
+
+      const activityId = (url.searchParams.get('id') || '').trim();
+      if (!/^\d{4,20}$/.test(activityId)) {
+        return jsonResponse(
+          { ok: false, error: '活動編號格式不正確' },
+          400,
+          request,
+          env
+        );
+      }
+
+      try {
+        const buf = await fetchGarminActivityFit(env, activityId);
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'private, max-age=3600',
+            ...buildCorsHeaders(request, env),
+          },
+        });
+      } catch (err) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: err instanceof Error ? err.message : '下載 Garmin 運動軌跡失敗',
           },
           502,
           request,

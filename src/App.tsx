@@ -32,6 +32,7 @@ import {
   type DeletedMap,
 } from './lib/firebaseSync';
 import {
+  fetchGarminActivitySeries,
   fetchGarminCardioLogs,
   mergeGarminCardioLogs,
 } from './lib/garminSync';
@@ -295,6 +296,52 @@ export default function App() {
       }
     },
     [cloudUser, notify, pushUpdate]
+  );
+
+  const handleLoadGarminSeries = useCallback(
+    async (logId: string) => {
+      const workerUrl = (settingsRef.current.garminWorkerUrl || '').trim();
+      const syncPin = (settingsRef.current.garminSyncPin || '').trim();
+      if (!workerUrl) {
+        throw new Error('尚未設定 Garmin Worker 網址');
+      }
+      const target = dataRef.current.fitnessLogs.find((l) => l.id === logId);
+      const activityId =
+        target?.garminMetrics?.activityId ||
+        (logId.startsWith('garmin-') ? logId.slice('garmin-'.length) : '');
+      if (!target || !activityId) {
+        throw new Error('找不到此活動的 Garmin 編號');
+      }
+
+      const parsed = await fetchGarminActivitySeries(
+        workerUrl,
+        syncPin,
+        activityId,
+        target.garminMetrics?.typeKey
+      );
+
+      markUserEdited();
+      const now = new Date().toISOString();
+      const nextData: ButlerData = {
+        ...dataRef.current,
+        fitnessLogs: dataRef.current.fitnessLogs.map((l) =>
+          l.id === logId
+            ? {
+                ...l,
+                garminMetrics: {
+                  ...(l.garminMetrics || { activityId }),
+                  series: parsed.series,
+                  seriesCadenceUnit: parsed.cadenceUnit,
+                },
+                updatedAt: now,
+              }
+            : l
+        ),
+      };
+      setData(nextData);
+      void pushUpdate(nextData);
+    },
+    [pushUpdate]
   );
 
   async function handleGoogleSignIn() {
@@ -607,6 +654,7 @@ export default function App() {
             garminLastSyncedAt={settings.garminLastSyncedAt}
             garminSyncBusy={garminSyncBusy}
             onSyncGarmin={handleSyncGarmin}
+            onLoadGarminSeries={handleLoadGarminSeries}
             onOpenSettings={() => setShowSettings(true)}
             onAddWorkout={handleAddWorkout}
             onUpdateWorkout={handleUpdateWorkout}

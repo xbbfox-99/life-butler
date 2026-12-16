@@ -1,4 +1,5 @@
 import type { FitnessLog, GarminWorkoutMetrics } from '../types/butler';
+import { parseGarminFitSeries, type ParsedFitSeriesResult } from './garminFitParser';
 
 export interface GarminActivityItem {
   activityId: string;
@@ -451,9 +452,52 @@ export async function fetchGarminCardioLogs(
   };
 }
 
+export async function fetchGarminActivitySeries(
+  workerUrl: string,
+  syncPin: string,
+  activityId: string,
+  typeKey?: string
+): Promise<ParsedFitSeriesResult> {
+  const baseUrl = normalizeWorkerBaseUrl(workerUrl);
+  if (!baseUrl) {
+    throw new Error('尚未設定 Garmin Worker 網址');
+  }
+
+  const res = await fetch(
+    `${baseUrl}/activity-fit?id=${encodeURIComponent(activityId)}`,
+    {
+      method: 'GET',
+      headers: {
+        Accept: 'application/octet-stream',
+        ...(syncPin.trim() ? { 'X-Sync-Pin': syncPin.trim() } : {}),
+      },
+    }
+  );
+
+  if (!res.ok) {
+    let errMsg = `無法下載運動軌跡（HTTP ${res.status}）`;
+    if (res.status === 404) {
+      errMsg = '你的 Cloudflare Worker 尚未更新到 v3（請重新貼上新版 garmin-sync-worker.js 後 Deploy）';
+    } else {
+      try {
+        const j = (await res.json()) as { error?: string };
+        if (j?.error) errMsg = j.error;
+      } catch {
+        // ignore non-json error body
+      }
+    }
+    throw new Error(errMsg);
+  }
+
+  const buf = await res.arrayBuffer();
+  return parseGarminFitSeries(buf, { typeKey, targetPoints: 80 });
+}
+
 function countMetricsKeys(m?: GarminWorkoutMetrics): number {
   if (!m) return 0;
-  return Object.values(m).filter((v) => v !== undefined && v !== null).length;
+  return Object.entries(m).filter(
+    ([k, v]) => k !== 'series' && k !== 'seriesCadenceUnit' && v !== undefined && v !== null
+  ).length;
 }
 
 export function mergeGarminCardioLogs(
@@ -479,7 +523,7 @@ export function mergeGarminCardioLogs(
     const inc = incomingById.get(existing.id);
     if (!inc) return existing;
 
-    // If existing Garmin record lacks rich metrics (or incoming has richer v2 metrics), backfill it
+    // If existing Garmin record lacks rich metrics (or incoming has richer metrics), backfill while preserving cached FIT series
     if (
       inc.garminMetrics &&
       countMetricsKeys(inc.garminMetrics) > countMetricsKeys(existing.garminMetrics)
@@ -487,7 +531,12 @@ export function mergeGarminCardioLogs(
       updatedCount += 1;
       return {
         ...existing,
-        garminMetrics: inc.garminMetrics,
+        garminMetrics: {
+          ...inc.garminMetrics,
+          series: existing.garminMetrics?.series || inc.garminMetrics.series,
+          seriesCadenceUnit:
+            existing.garminMetrics?.seriesCadenceUnit || inc.garminMetrics.seriesCadenceUnit,
+        },
         notes: existing.notes?.startsWith('⌚ Garmin 同步') ? inc.notes : existing.notes,
         updatedAt: new Date().toISOString(),
       };

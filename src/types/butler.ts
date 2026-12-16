@@ -62,6 +62,17 @@ export interface ExerciseSet {
   setDetails?: SingleSetRecord[]; // Individual set-by-set weight & reps (Set 1, Set 2...)
 }
 
+export interface GarminTrackPoint {
+  t: number; // elapsed seconds from start
+  hr?: number; // heart rate (bpm)
+  cad?: number; // cadence (spm for running/walking, rpm for cycling)
+  spd?: number; // speed (km/h)
+  alt?: number; // elevation (m)
+  pwr?: number; // power (W)
+  lat?: number; // GPS latitude (degrees)
+  lng?: number; // GPS longitude (degrees)
+}
+
 export interface GarminWorkoutMetrics {
   activityId: string;
   typeKey?: string;
@@ -94,6 +105,8 @@ export interface GarminWorkoutMetrics {
   steps?: number;
   waterEstimatedMl?: number;
   hrZonesSec?: number[]; // [Z1, Z2, Z3, Z4, Z5] in seconds
+  series?: GarminTrackPoint[]; // Downsampled time-series from original .FIT file
+  seriesCadenceUnit?: 'spm' | 'rpm';
 }
 
 export interface FitnessLog {

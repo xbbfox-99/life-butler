@@ -10,7 +10,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@garmin/fitsdk": "^21.223.0",
     "@supabase/supabase-js": "^2.120.0",
+    "fflate": "^0.8.4",
     "firebase": "^13.5.0",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
