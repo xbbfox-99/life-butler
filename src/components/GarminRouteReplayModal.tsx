@@ -266,7 +266,7 @@ export function GarminRouteReplayModal({
     if (!el) return { top: 60, bottom: 110, left: 24, right: 24 };
     const rect = el.getBoundingClientRect();
     const topRatio = aspect === 'story' ? 190 / 1280 : 120 / canvasH;
-    const bottomRatio = aspect === 'story' ? 320 / 1280 : 230 / canvasH;
+    const bottomRatio = aspect === 'story' ? 255 / 1280 : 200 / canvasH;
     const sideRatio = 68 / canvasW;
     return {
       top: Math.round(rect.height * topRatio),
@@ -587,7 +587,7 @@ export function GarminRouteReplayModal({
       ctx.fillStyle = topGrad;
       ctx.fillRect(0, 0, canvasW, topH);
 
-      const botH = aspect === 'story' ? 355 : 260;
+      const botH = aspect === 'story' ? 280 : 225;
       const botGrad = ctx.createLinearGradient(0, canvasH - botH, 0, canvasH);
       botGrad.addColorStop(0, 'rgba(10, 14, 22, 0)');
       botGrad.addColorStop(0.35, 'rgba(10, 14, 22, 0.65)');
@@ -745,9 +745,9 @@ export function GarminRouteReplayModal({
       ctx.fillText(displayTitle, padX, topY + 76);
       ctx.restore();
 
-      // 7. Bottom Frosted Night Stats Card + Pace Sparkline
-      const cardH = aspect === 'story' ? 248 : 194;
-      const cardY = canvasH - cardH - (aspect === 'story' ? 48 : 28);
+      // 7. Bottom Frosted Night Stats Card (clean & compact without HR or curve)
+      const cardH = aspect === 'story' ? 174 : 158;
+      const cardY = canvasH - cardH - (aspect === 'story' ? 44 : 26);
       const cardW = canvasW - padX * 2;
 
       if (routeTheme === 'pace' || routeTheme === 'hr') {
@@ -789,7 +789,7 @@ export function GarminRouteReplayModal({
       ctx.fill();
       ctx.stroke();
 
-      const innerX = padX + 26;
+      const innerX = padX + 28;
       const row1Y = cardY + 52;
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 44px system-ui, -apple-system, "Noto Sans TC", sans-serif';
@@ -799,7 +799,7 @@ export function GarminRouteReplayModal({
       ctx.font = '700 20px system-ui, -apple-system, "Noto Sans TC", sans-serif';
       ctx.fillText('km', innerX + distWidth + 8, row1Y - 2);
 
-      const rightX = padX + cardW - 26;
+      const rightX = padX + cardW - 28;
       ctx.textAlign = 'right';
       ctx.fillStyle = '#E2E8F0';
       ctx.font = '700 32px system-ui, -apple-system, "Noto Sans TC", sans-serif';
@@ -809,18 +809,16 @@ export function GarminRouteReplayModal({
       ctx.fillText('運動時間', rightX, row1Y + 18);
       ctx.textAlign = 'left';
 
-      const row2Y = cardY + (aspect === 'story' ? 114 : 100);
+      const row2Y = cardY + (aspect === 'story' ? 108 : 96);
       const livePace =
         p >= 0.995
           ? metrics.avgPaceLabel || kmhToPace(metrics.avgSpeedKmh)
           : kmhToPace(headPoint.spd || metrics.avgSpeedKmh);
-      const liveHr = p >= 0.995 ? metrics.averageHR || headPoint.hr : headPoint.hr || metrics.averageHR;
       const liveCad =
         p >= 0.995 ? metrics.avgCadence || headPoint.cad : headPoint.cad || metrics.avgCadence;
 
       const statCols = [
         { label: '配速', value: livePace.replace('/km', ''), unit: '/km', accent: '#38BDF8' },
-        { label: '心率', value: liveHr ? String(Math.round(liveHr)) : '—', unit: 'bpm', accent: '#F43F5E' },
         {
           label: metrics.cadenceUnit === 'rpm' ? '踏頻' : '步頻',
           value: liveCad ? String(Math.round(liveCad)) : '—',
@@ -835,105 +833,25 @@ export function GarminRouteReplayModal({
         },
       ];
 
-      const colW = (cardW - 52) / statCols.length;
+      const colW = (cardW - 56) / statCols.length;
       statCols.forEach((col, i) => {
         const cx = innerX + i * colW;
         ctx.fillStyle = '#94A3B8';
         ctx.font = '600 13px system-ui, -apple-system, "Noto Sans TC", sans-serif';
         ctx.fillText(col.label, cx, row2Y);
         ctx.fillStyle = col.accent;
-        ctx.font = '800 22px system-ui, -apple-system, "Noto Sans TC", sans-serif';
-        ctx.fillText(col.value, cx, row2Y + 26);
+        ctx.font = '800 24px system-ui, -apple-system, "Noto Sans TC", sans-serif';
+        ctx.fillText(col.value, cx, row2Y + 28);
         const vw = ctx.measureText(col.value).width;
         ctx.fillStyle = '#94A3B8';
         ctx.font = '600 12px system-ui, -apple-system, "Noto Sans TC", sans-serif';
-        ctx.fillText(col.unit, cx + vw + 3, row2Y + 25);
+        ctx.fillText(col.unit, cx + vw + 4, row2Y + 27);
       });
 
-      // Bottom glowing Pace Curve
-      if (aspect === 'story' || aspect === 'post') {
-        const spX = innerX;
-        const spW = cardW - 52;
-        const spH = aspect === 'story' ? 56 : 36;
-        const spY = cardY + cardH - spH - 22;
-
-        ctx.fillStyle = 'rgba(255,255,255,0.04)';
-        drawRoundedRect(ctx, spX, spY, spW, spH, 10);
-        ctx.fill();
-
-        const spdRange = Math.max(1.5, track.maxSpd - track.minSpd);
-        const padBottomSp = 7;
-        const padTopSp = aspect === 'story' ? 16 : 8;
-        const usableH = Math.max(8, spH - padTopSp - padBottomSp);
-
-        const spCoords: { x: number; y: number }[] = [];
-        for (let i = 0; i <= wholeIdx; i += 1) {
-          const sVal = pts[i].spd;
-          if (typeof sVal !== 'number' || !Number.isFinite(sVal) || sVal <= 0.3) continue;
-          const clampedRatio = Math.max(0, Math.min(1, (sVal - track.minSpd) / spdRange));
-          const sx = spX + 8 + (i / (pts.length - 1)) * (spW - 16);
-          const sy = spY + spH - padBottomSp - clampedRatio * usableH;
-          spCoords.push({ x: sx, y: sy });
-        }
-
-        if (spCoords.length >= 2) {
-          const strokeGrad = ctx.createLinearGradient(0, spY + spH - padBottomSp, 0, spY + padTopSp);
-          strokeGrad.addColorStop(0, '#38BDF8');
-          strokeGrad.addColorStop(0.35, '#34D399');
-          strokeGrad.addColorStop(0.68, '#FACC15');
-          strokeGrad.addColorStop(0.88, '#FB923C');
-          strokeGrad.addColorStop(1, '#F43F5E');
-
-          const areaGrad = ctx.createLinearGradient(0, spY + padTopSp, 0, spY + spH);
-          areaGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-          areaGrad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
-
-          ctx.beginPath();
-          spCoords.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-          });
-          ctx.lineTo(spCoords[spCoords.length - 1].x, spY + spH - 3);
-          ctx.lineTo(spCoords[0].x, spY + spH - 3);
-          ctx.closePath();
-          ctx.fillStyle = areaGrad;
-          ctx.fill();
-
-          ctx.beginPath();
-          spCoords.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-          });
-          ctx.strokeStyle = strokeGrad;
-          ctx.lineWidth = 2.6;
-          ctx.lineJoin = 'round';
-          ctx.lineCap = 'round';
-          ctx.shadowColor = '#38BDF8';
-          ctx.shadowBlur = 8;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-
-          const tip = spCoords[spCoords.length - 1];
-          ctx.beginPath();
-          ctx.arc(tip.x, tip.y, 3.6, 0, Math.PI * 2);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.shadowColor = '#38BDF8';
-          ctx.shadowBlur = 10;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-        }
-
-        if (aspect === 'story') {
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
-          ctx.font = '600 10.5px system-ui, -apple-system, "Noto Sans TC", sans-serif';
-          ctx.fillText('配速曲線（越高越快）', spX + 10, spY + 13);
-        }
-      }
-
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
-      ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
+      ctx.font = '600 11.5px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText('生活管家 · Garmin 夜景路線', padX + cardW - 22, cardY + cardH - 8);
+      ctx.fillText('生活管家 · Garmin 夜景路線', padX + cardW - 24, cardY + cardH - 12);
       ctx.restore();
     },
     [track, projectPointsToCanvas, routeTheme, canvasW, canvasH, aspect, sportName, workoutDate, metrics, title]
