@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifebutler-cache-v4';
+const CACHE_NAME = 'lifebutler-cache-v5';
 const STATIC_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png'];
 
 self.addEventListener('install', (event) => {

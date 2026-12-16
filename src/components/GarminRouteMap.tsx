@@ -101,15 +101,12 @@ export function GarminRouteMap({
     const tileMinY = Math.max(0, Math.floor(originY / TILE_SIZE));
     const tileMaxY = Math.min(maxTileIdx, Math.floor((originY + VIEW_H) / TILE_SIZE));
 
-    const tileStyle = nightMap ? 'dark_all' : 'rastertiles/voyager';
     const tiles: { url: string; x: number; y: number; key: string }[] = [];
-    const subDomains = ['a', 'b', 'c', 'd'];
     for (let tx = tileMinX; tx <= tileMaxX; tx += 1) {
       for (let ty = tileMinY; ty <= tileMaxY; ty += 1) {
-        const sub = subDomains[(tx + ty) % subDomains.length];
         tiles.push({
-          key: `${nightMap ? 'n' : 'd'}-${zoom}-${tx}-${ty}`,
-          url: `https://${sub}.basemaps.cartocdn.com/${tileStyle}/${zoom}/${tx}/${ty}.png`,
+          key: `osm-${zoom}-${tx}-${ty}`,
+          url: `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`,
           x: tx * TILE_SIZE - originX,
           y: ty * TILE_SIZE - originY,
         });
@@ -127,7 +124,7 @@ export function GarminRouteMap({
       start: projected[0],
       end: projected[projected.length - 1],
     };
-  }, [gpsPoints, nightMap]);
+  }, [gpsPoints]);
 
   const activeDot = useMemo(() => {
     if (!mapLayout || activeTimeSec == null) return null;
@@ -224,15 +221,18 @@ export function GarminRouteMap({
             width: '100%',
             aspectRatio: `${VIEW_W} / ${VIEW_H}`,
             overflow: 'hidden',
-            background: nightMap ? '#090D16' : '#E9EEF5',
+            background: nightMap ? '#0B1220' : '#E9EEF5',
           }}
         >
-          {/* Street map tiles as standard HTML <img> for reliable mobile Chrome/PWA rendering */}
+          {/* Free zero-key OpenStreetMap tiles with night-mode CSS filter */}
           <div
             style={{
               position: 'absolute',
               inset: 0,
               pointerEvents: 'none',
+              filter: nightMap
+                ? 'invert(100%) hue-rotate(180deg) brightness(0.8) contrast(1.08) saturate(0.65)'
+                : undefined,
             }}
           >
             {mapLayout.tiles.map((tile) => (
@@ -240,7 +240,6 @@ export function GarminRouteMap({
                 key={tile.key}
                 src={tile.url}
                 alt=""
-                referrerPolicy="no-referrer"
                 loading="eager"
                 style={{
                   position: 'absolute',
@@ -252,16 +251,17 @@ export function GarminRouteMap({
                 }}
               />
             ))}
-            {nightMap && (
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'rgba(10, 18, 36, 0.22)',
-                }}
-              />
-            )}
           </div>
+          {nightMap && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                background: 'rgba(10, 20, 44, 0.28)',
+              }}
+            />
+          )}
 
           <svg
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
@@ -410,7 +410,7 @@ export function GarminRouteMap({
               borderRadius: 4,
             }}
           >
-            © OSM · CARTO
+            © OpenStreetMap
           </div>
         </div>
       </div>

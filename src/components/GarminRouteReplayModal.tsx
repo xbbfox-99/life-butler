@@ -116,6 +116,7 @@ interface LoadedTile {
   img: HTMLImageElement;
   x: number;
   y: number;
+  needsInvert: boolean;
 }
 
 function drawRoundedRect(
@@ -248,8 +249,9 @@ export function GarminRouteReplayModal({
     const availW = canvasW - sideSafe * 2;
     const availH = canvasH - topSafe - bottomSafe;
 
-    let zoom = 16;
-    for (let z = 17; z >= 10; z -= 1) {
+    const maxZoomAllowed = showLabels ? 17 : 16;
+    let zoom = maxZoomAllowed;
+    for (let z = maxZoomAllowed; z >= 10; z -= 1) {
       const nw = projectWorld(maxLat, minLng, z);
       const se = projectWorld(minLat, maxLng, z);
       if (Math.abs(se.x - nw.x) <= availW && Math.abs(se.y - nw.y) <= availH) {
@@ -283,16 +285,16 @@ export function GarminRouteReplayModal({
     const tileMinY = Math.max(0, Math.floor(originY / TILE_SIZE));
     const tileMaxY = Math.min(maxTileIdx, Math.floor((originY + canvasH) / TILE_SIZE));
 
-    const style = showLabels ? 'dark_all' : 'dark_nolabels';
-    const subs = ['a', 'b', 'c', 'd'];
-    const tileSpecs: { url: string; x: number; y: number }[] = [];
+    const tileSpecs: { url: string; x: number; y: number; needsInvert: boolean }[] = [];
     for (let tx = tileMinX; tx <= tileMaxX; tx += 1) {
       for (let ty = tileMinY; ty <= tileMaxY; ty += 1) {
-        const sub = subs[(tx + ty) % subs.length];
         tileSpecs.push({
-          url: `https://${sub}.basemaps.cartocdn.com/${style}/${zoom}/${tx}/${ty}@2x.png`,
+          url: showLabels
+            ? `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`
+            : `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${zoom}/${ty}/${tx}`,
           x: tx * TILE_SIZE - originX,
           y: ty * TILE_SIZE - originY,
+          needsInvert: showLabels,
         });
       }
     }
@@ -325,7 +327,7 @@ export function GarminRouteReplayModal({
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
-        loaded.push({ img, x: spec.x, y: spec.y });
+        loaded.push({ img, x: spec.x, y: spec.y, needsInvert: spec.needsInvert });
         finishOne();
       };
       img.onerror = () => {
@@ -354,13 +356,21 @@ export function GarminRouteReplayModal({
       ctx.fillStyle = '#090D16';
       ctx.fillRect(0, 0, canvasW, canvasH);
 
-      // 2. Subtle night grid fallback + loaded dark map tiles
+      // 2. Loaded street map tiles (OSM inverted to Google-Maps-Night-Mode, or native Esri Dark Gray)
       if (tilesRef.current.length > 0) {
+        ctx.save();
+        if (tilesRef.current[0]?.needsInvert) {
+          ctx.filter =
+            'invert(100%) hue-rotate(180deg) brightness(0.78) contrast(1.08) saturate(0.65)';
+        } else {
+          ctx.filter = 'brightness(0.88) contrast(1.12)';
+        }
         for (const tile of tilesRef.current) {
           ctx.drawImage(tile.img, tile.x, tile.y, TILE_SIZE, TILE_SIZE);
         }
-        // Subtle midnight-blue night tint to match Google Maps Night Mode aesthetic
-        ctx.fillStyle = 'rgba(10, 18, 36, 0.24)';
+        ctx.restore();
+        // Subtle midnight-blue Google Maps Night Mode tint
+        ctx.fillStyle = 'rgba(10, 20, 44, 0.28)';
         ctx.fillRect(0, 0, canvasW, canvasH);
       } else {
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
