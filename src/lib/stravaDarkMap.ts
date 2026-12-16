@@ -81,11 +81,11 @@ export async function getStravaDarkStyle(showLabels: boolean): Promise<StyleSpec
   for (const orig of base.layers) {
     const id = orig.id.toLowerCase();
     const sl = (orig['source-layer'] || '').toLowerCase();
-    const layer: RawStyleLayer = {
-      ...orig,
-      layout: orig.layout ? { ...orig.layout } : undefined,
-      paint: orig.paint ? { ...orig.paint } : undefined,
-    };
+    const layer: RawStyleLayer = { ...orig };
+    if (orig.layout) layer.layout = { ...orig.layout };
+    else delete layer.layout;
+    if (orig.paint) layer.paint = { ...orig.paint };
+    else delete layer.paint;
 
     // Strip clutter layers (3D extrusions, house numbers, highway shields, oneway arrows, commercial POIs)
     if (
@@ -271,13 +271,12 @@ export async function getStravaDarkStyle(showLabels: boolean): Promise<StyleSpec
       continue;
     }
 
-    // Buildings -> subtle clean dark urban blocks
+    // Buildings -> ultra-subtle clean dark urban blocks (Strava minimal look)
     if (sl === 'building' || id.includes('building')) {
       if (layer.type === 'fill') {
         layer.paint = {
-          'fill-color': '#2D3644',
-          'fill-outline-color': '#1F2632',
-          'fill-opacity': 0.72,
+          'fill-color': '#2B3340',
+          'fill-opacity': 0.58,
         };
       }
       layers.push(layer);
