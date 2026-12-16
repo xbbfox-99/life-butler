@@ -22,7 +22,7 @@ interface GarminRouteReplayModalProps {
 }
 
 type AspectPreset = 'story' | 'post' | 'square';
-type RouteTheme = 'hr' | 'cyan' | 'orange' | 'violet' | 'emerald';
+type RouteTheme = 'pace' | 'hr' | 'cyan' | 'orange' | 'violet' | 'emerald';
 
 const ASPECT_CONFIG: Record<AspectPreset, { label: string; w: number; h: number }> = {
   story: { label: '限動 9:16', w: 720, h: 1280 },
@@ -31,6 +31,7 @@ const ASPECT_CONFIG: Record<AspectPreset, { label: string; w: number; h: number 
 };
 
 const ROUTE_THEMES: { id: RouteTheme; label: string; color: string; glow: string }[] = [
+  { id: 'pace', label: '配速漸層', color: '#38BDF8', glow: '#34D399' },
   { id: 'hr', label: '心率漸層', color: '#F97316', glow: '#EF4444' },
   { id: 'cyan', label: '霓虹冰藍', color: '#38BDF8', glow: '#0EA5E9' },
   { id: 'orange', label: '熾熱螢橘', color: '#FB923C', glow: '#F97316' },
@@ -76,14 +77,39 @@ function kmhToPace(kmh?: number): string {
   return `${Math.floor(secPerKm / 60)}'${String(secPerKm % 60).padStart(2, '0')}"`;
 }
 
-function hrToColor(hr: number | undefined, minHr: number, maxHr: number): string {
-  if (!hr || maxHr <= minHr) return '#38BDF8';
-  const ratio = Math.max(0, Math.min(1, (hr - minHr) / (maxHr - minHr)));
-  if (ratio < 0.25) return '#38BDF8'; // Sky blue
-  if (ratio < 0.5) return '#34D399'; // Emerald
-  if (ratio < 0.75) return '#FACC15'; // Warm yellow
-  if (ratio < 0.9) return '#FB923C'; // Orange
-  return '#F43F5E'; // Hot crimson
+const GRADIENT_STOPS: [number, [number, number, number]][] = [
+  [0.0, [56, 189, 248]], // #38BDF8 Sky Blue (slow / easy)
+  [0.33, [52, 211, 153]], // #34D399 Aurora Emerald (steady)
+  [0.66, [250, 204, 21]], // #FACC15 Warm Yellow (tempo)
+  [0.85, [251, 146, 60]], // #FB923C Neon Orange (fast)
+  [1.0, [244, 63, 94]], // #F43F5E Hot Crimson (sprint)
+];
+
+function ratioToGradientColor(rawRatio: number): string {
+  const r = Math.max(0, Math.min(1, rawRatio));
+  for (let i = 0; i < GRADIENT_STOPS.length - 1; i += 1) {
+    const [t0, c0] = GRADIENT_STOPS[i];
+    const [t1, c1] = GRADIENT_STOPS[i + 1];
+    if (r >= t0 && r <= t1) {
+      const f = t1 > t0 ? (r - t0) / (t1 - t0) : 0;
+      const rr = Math.round(c0[0] + (c1[0] - c0[0]) * f);
+      const gg = Math.round(c0[1] + (c1[1] - c0[1]) * f);
+      const bb = Math.round(c0[2] + (c1[2] - c0[2]) * f);
+      return `rgb(${rr}, ${gg}, ${bb})`;
+    }
+  }
+  return 'rgb(244, 63, 94)';
+}
+
+function valueToGradientColor(
+  val: number | undefined,
+  minVal: number,
+  maxVal: number
+): string {
+  if (typeof val !== 'number' || !Number.isFinite(val) || maxVal <= minVal) {
+    return '#38BDF8';
+  }
+  return ratioToGradientColor((val - minVal) / (maxVal - minVal));
 }
 
 interface LoadedTile {
@@ -123,7 +149,7 @@ export function GarminRouteReplayModal({
   onClose,
 }: GarminRouteReplayModalProps) {
   const [aspect, setAspect] = useState<AspectPreset>('story');
-  const [routeTheme, setRouteTheme] = useState<RouteTheme>('hr');
+  const [routeTheme, setRouteTheme] = useState<RouteTheme>('pace');
   const [animDurationSec, setAnimDurationSec] = useState<number>(6);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [playing, setPlaying] = useState<boolean>(true);
@@ -143,7 +169,7 @@ export function GarminRouteReplayModal({
 
   const { w: canvasW, h: canvasH } = ASPECT_CONFIG[aspect];
 
-  // Filter GPS points & precompute cumulative distances
+  // Filter GPS points & precompute cumulative distances + pace/HR gradient bounds
   const track = useMemo(() => {
     const gps = series.filter(
       (p): p is GarminTrackPoint & { lat: number; lng: number } =>
@@ -153,10 +179,17 @@ export function GarminRouteReplayModal({
 
     let cumDist = 0;
     const enriched = gps.map((p, i) => {
+      let segKm = 0;
+      let derivedSpd = p.spd;
       if (i > 0) {
-        cumDist += haversineKm(gps[i - 1].lat, gps[i - 1].lng, p.lat, p.lng);
+        segKm = haversineKm(gps[i - 1].lat, gps[i - 1].lng, p.lat, p.lng);
+        cumDist += segKm;
+        if (!derivedSpd || derivedSpd <= 0) {
+          const dt = Math.max(1, p.t - gps[i - 1].t);
+          derivedSpd = (segKm / dt) * 3600;
+        }
       }
-      return { ...p, cumKm: cumDist };
+      return { ...p, spd: derivedSpd, cumKm: cumDist };
     });
 
     const totalGpsKm = cumDist;
@@ -167,12 +200,28 @@ export function GarminRouteReplayModal({
     const minHr = hrs.length ? Math.min(...hrs) : 110;
     const maxHr = hrs.length ? Math.max(...hrs) : 185;
 
+    // Use 10th-95th percentile of moving speeds so traffic-light stops don't flatten the pace gradient
+    const movingSpds = enriched
+      .map((p) => p.spd)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 2.0)
+      .sort((a, b) => a - b);
+    const minSpd =
+      movingSpds.length >= 4
+        ? movingSpds[Math.floor(movingSpds.length * 0.1)]
+        : movingSpds[0] ?? 6;
+    const maxSpd =
+      movingSpds.length >= 4
+        ? movingSpds[Math.min(movingSpds.length - 1, Math.floor(movingSpds.length * 0.95))]
+        : movingSpds[movingSpds.length - 1] ?? 14;
+
     return {
       points: enriched.map((p) => ({ ...p, distKm: p.cumKm * distScale })),
       totalKm: targetKm,
       totalSec: metrics.durationSec || enriched[enriched.length - 1].t || durationMin * 60,
       minHr,
       maxHr,
+      minSpd,
+      maxSpd: maxSpd > minSpd + 0.5 ? maxSpd : minSpd + 2,
     };
   }, [series, metrics.distanceKm, metrics.durationSec, durationMin]);
 
@@ -377,28 +426,38 @@ export function GarminRouteReplayModal({
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      if (routeTheme === 'hr') {
-        // Segment-by-segment heart rate color gradient with neon glow
+      const getPointColor = (pt: { hr?: number; spd?: number }) => {
+        if (routeTheme === 'pace') {
+          return valueToGradientColor(pt.spd, track.minSpd, track.maxSpd);
+        }
+        if (routeTheme === 'hr') {
+          return valueToGradientColor(pt.hr, track.minHr, track.maxHr);
+        }
+        return themeSpec.color;
+      };
+
+      if (routeTheme === 'pace' || routeTheme === 'hr') {
+        // Segment-by-segment smooth gradient with neon glow
         for (let i = 0; i < wholeIdx; i += 1) {
-          const segColor = hrToColor(pts[i + 1].hr, track.minHr, track.maxHr);
+          const segColor = getPointColor(pts[i + 1]);
           ctx.beginPath();
           ctx.moveTo(pts[i].x, pts[i].y);
           ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
           ctx.shadowColor = segColor;
           ctx.shadowBlur = 14;
           ctx.strokeStyle = segColor;
-          ctx.lineWidth = 6.5;
+          ctx.lineWidth = 6.8;
           ctx.stroke();
         }
         if (frac > 0.001) {
-          const segColor = hrToColor(headPoint.hr, track.minHr, track.maxHr);
+          const segColor = getPointColor(headPoint);
           ctx.beginPath();
           ctx.moveTo(pts[wholeIdx].x, pts[wholeIdx].y);
           ctx.lineTo(headX, headY);
           ctx.shadowColor = segColor;
           ctx.shadowBlur = 14;
           ctx.strokeStyle = segColor;
-          ctx.lineWidth = 6.5;
+          ctx.lineWidth = 6.8;
           ctx.stroke();
         }
       } else {
@@ -441,12 +500,7 @@ export function GarminRouteReplayModal({
       ctx.restore();
 
       // 7. Animated leading comet dot (or finish red marker at 100%)
-      const headColor =
-        p >= 0.995
-          ? '#F43F5E'
-          : routeTheme === 'hr'
-            ? hrToColor(headPoint.hr, track.minHr, track.maxHr)
-            : themeSpec.color;
+      const headColor = p >= 0.995 ? '#F43F5E' : getPointColor(headPoint);
 
       ctx.save();
       const pulseR = 14 + Math.sin(p * Math.PI * 16) * 3;
@@ -494,10 +548,42 @@ export function GarminRouteReplayModal({
       ctx.fillText(displayTitle, padX, topY + 76);
       ctx.restore();
 
-      // 9. Bottom Frosted Night Stats Card + Mini Live HR Sparkline
+      // 9. Bottom Frosted Night Stats Card + Mini Live Sparkline
       const cardH = aspect === 'story' ? 248 : 194;
       const cardY = canvasH - cardH - (aspect === 'story' ? 48 : 28);
       const cardW = canvasW - padX * 2;
+
+      // Subtle Pace / HR Gradient Legend floating just above bottom card
+      if (routeTheme === 'pace' || routeTheme === 'hr') {
+        const legW = 216;
+        const legH = 26;
+        const legX = padX + cardW - legW;
+        const legY = cardY - legH - 12;
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        drawRoundedRect(ctx, legX, legY, legW, legH, 13);
+        ctx.fill();
+
+        const barX = legX + 44;
+        const barY = legY + 10;
+        const barW = 126;
+        const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+        barGrad.addColorStop(0, '#38BDF8');
+        barGrad.addColorStop(0.33, '#34D399');
+        barGrad.addColorStop(0.66, '#FACC15');
+        barGrad.addColorStop(0.85, '#FB923C');
+        barGrad.addColorStop(1, '#F43F5E');
+        ctx.fillStyle = barGrad;
+        drawRoundedRect(ctx, barX, barY, barW, 6, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '600 12px system-ui, -apple-system, "Noto Sans TC", sans-serif';
+        ctx.fillText(routeTheme === 'pace' ? '慢' : '低', legX + 16, legY + 17);
+        ctx.textAlign = 'right';
+        ctx.fillText(routeTheme === 'pace' ? '快' : '高', legX + legW - 14, legY + 17);
+        ctx.restore();
+      }
 
       ctx.save();
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
@@ -1063,8 +1149,8 @@ export function GarminRouteReplayModal({
                     height: 8,
                     borderRadius: '50%',
                     background:
-                      t.id === 'hr'
-                        ? 'linear-gradient(90deg, #38BDF8, #34D399, #FB923C, #F43F5E)'
+                      t.id === 'pace' || t.id === 'hr'
+                        ? 'linear-gradient(90deg, #38BDF8, #34D399, #FACC15, #FB923C, #F43F5E)'
                         : t.color,
                   }}
                 />
