@@ -3,7 +3,7 @@
  *
  * Zero-dependency single-file Worker. Paste directly into Cloudflare Workers Editor.
  *
- * Required Worker Secrets (Settings -> Variables and Secrets -> Add -> Type: Secret):
+ * Required Worker Secrets (Settings -> Variables and Secrets -> Add -> Secret):
  *   1. GARMIN_API_KEY   Your Garmin Connect Personal API Key
  *                       (https://connect.garmin.com/app/settings/personalApiToken)
  *   2. SYNC_PIN         Your personal PIN/password to protect this endpoint
@@ -146,7 +146,6 @@ async function getGarminBearerToken(env, forceRefresh = false) {
 
   const jwtExpMs = parseJwtExpMs(token);
   cachedJwt = token;
-  // Cache until 5 minutes before JWT exp, or default 12 hours
   cachedJwtExpiresAt = jwtExpMs > now ? jwtExpMs - 5 * 60_000 : now + 12 * 3600_000;
   return token;
 }
@@ -166,7 +165,6 @@ async function fetchGarminActivities(env, start, limit) {
   let jwt = await getGarminBearerToken(env, false);
   let res = await doFetch(jwt);
 
-  // Retry once with a fresh JWT on 401
   if (res.status === 401) {
     jwt = await getGarminBearerToken(env, true);
     res = await doFetch(jwt);
@@ -186,8 +184,23 @@ async function fetchGarminActivities(env, start, limit) {
   return data;
 }
 
-function numOrNull(v) {
+function posNum(v) {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+function nonNegNum(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+function pickNum(raw, summary, keys, allowZero = false) {
+  const fn = allowZero ? nonNegNum : posNum;
+  for (const k of keys) {
+    const v1 = fn(raw[k]);
+    if (v1 !== null) return v1;
+    const v2 = fn(summary[k]);
+    if (v2 !== null) return v2;
+  }
+  return null;
 }
 
 function normalizeActivity(raw) {
@@ -198,23 +211,57 @@ function normalizeActivity(raw) {
   const startTimeLocal = String(
     raw.startTimeLocal || summary.startTimeLocal || raw.startTimeGMT || summary.startTimeGMT || ''
   );
-  // Extract YYYY-MM-DD from "2026-12-16 07:30:00" or "2026-12-16T07:30:00.0"
   const dateMatch = startTimeLocal.match(/^(\d{4}-\d{2}-\d{2})/);
   const workoutDate = dateMatch ? dateMatch[1] : new Date().toISOString().slice(0, 10);
 
   const durationSec =
-    numOrNull(raw.duration) ??
-    numOrNull(summary.duration) ??
-    numOrNull(raw.movingDuration) ??
-    numOrNull(raw.elapsedDuration) ??
-    0;
+    pickNum(raw, summary, ['duration', 'movingDuration', 'elapsedDuration']) ?? 0;
+  const movingDurationSec = pickNum(raw, summary, ['movingDuration']);
+  const distanceMeters = pickNum(raw, summary, ['distance']) ?? 0;
+  const calories = pickNum(raw, summary, ['calories']) ?? 0;
 
-  const distanceMeters = numOrNull(raw.distance) ?? numOrNull(summary.distance) ?? 0;
-  const calories = numOrNull(raw.calories) ?? numOrNull(summary.calories) ?? 0;
-  const averageHR = numOrNull(raw.averageHR) ?? numOrNull(summary.averageHR);
-  const maxHR = numOrNull(raw.maxHR) ?? numOrNull(summary.maxHR);
-  const averageSpeed = numOrNull(raw.averageSpeed) ?? numOrNull(summary.averageSpeed);
-  const elevationGain = numOrNull(raw.elevationGain) ?? numOrNull(summary.elevationGain);
+  const averageHR = pickNum(raw, summary, ['averageHR']);
+  const maxHR = pickNum(raw, summary, ['maxHR']);
+  const averageSpeed = pickNum(raw, summary, ['averageSpeed']);
+  const maxSpeed = pickNum(raw, summary, ['maxSpeed']);
+  const elevationGain = pickNum(raw, summary, ['elevationGain']);
+  const elevationLoss = pickNum(raw, summary, ['elevationLoss']);
+
+  // Training effect & load
+  const aerobicTrainingEffect = pickNum(raw, summary, ['aerobicTrainingEffect']);
+  const anaerobicTrainingEffect = pickNum(raw, summary, ['anaerobicTrainingEffect']);
+  const activityTrainingLoad = pickNum(raw, summary, ['activityTrainingLoad']);
+  const trainingEffectLabel = String(
+    raw.trainingEffectLabel || summary.trainingEffectLabel || ''
+  ).trim() || null;
+  const vo2Max = pickNum(raw, summary, ['vO2MaxValue', 'vo2MaxValue']);
+
+  // Cadence / stride / power / running dynamics / hydration / steps
+  const avgRunningCadence = pickNum(raw, summary, [
+    'averageRunningCadenceInStepsPerMinute',
+    'averageRunCadence',
+  ]);
+  const maxRunningCadence = pickNum(raw, summary, [
+    'maxRunningCadenceInStepsPerMinute',
+    'maxRunCadence',
+  ]);
+  const avgBikingCadence = pickNum(raw, summary, [
+    'averageBikingCadenceInRevPerMinute',
+    'averageBikeCadence',
+  ]);
+  const avgStrideLengthCm = pickNum(raw, summary, ['avgStrideLength', 'strideLength']);
+  const avgPowerW = pickNum(raw, summary, ['avgPower', 'averagePower']);
+  const maxPowerW = pickNum(raw, summary, ['maxPower']);
+  const avgGroundContactTimeMs = pickNum(raw, summary, ['avgGroundContactTime', 'groundContactTime']);
+  const avgVerticalOscillationCm = pickNum(raw, summary, ['avgVerticalOscillation', 'verticalOscillation']);
+  const steps = pickNum(raw, summary, ['steps']);
+  const waterEstimatedMl = pickNum(raw, summary, ['waterEstimated']);
+
+  // HR Time in Zones 1..5 (seconds)
+  const hrZonesSec = [1, 2, 3, 4, 5].map((z) =>
+    pickNum(raw, summary, [`hrTimeInZone_${z}`], true) ?? 0
+  );
+  const hasHrZones = hrZonesSec.some((s) => s > 0);
 
   return {
     activityId,
@@ -224,12 +271,31 @@ function normalizeActivity(raw) {
     startTimeLocal,
     workoutDate,
     durationSec,
+    movingDurationSec,
     distanceMeters,
     calories,
     averageHR,
     maxHR,
     averageSpeed,
+    maxSpeed,
     elevationGain,
+    elevationLoss,
+    aerobicTrainingEffect,
+    anaerobicTrainingEffect,
+    activityTrainingLoad,
+    trainingEffectLabel,
+    vo2Max,
+    avgRunningCadence,
+    maxRunningCadence,
+    avgBikingCadence,
+    avgStrideLengthCm,
+    avgPowerW,
+    maxPowerW,
+    avgGroundContactTimeMs,
+    avgVerticalOscillationCm,
+    steps,
+    waterEstimatedMl,
+    hrZonesSec: hasHrZones ? hrZonesSec : null,
   };
 }
 
@@ -253,6 +319,7 @@ export default {
         {
           ok: true,
           service: 'lifebutler-garmin-proxy',
+          version: 2,
           configured,
           pinProtected,
           pinVerified: pinOk,

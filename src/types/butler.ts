@@ -62,6 +62,40 @@ export interface ExerciseSet {
   setDetails?: SingleSetRecord[]; // Individual set-by-set weight & reps (Set 1, Set 2...)
 }
 
+export interface GarminWorkoutMetrics {
+  activityId: string;
+  typeKey?: string;
+  startTime?: string; // HH:mm
+  durationSec?: number;
+  movingDurationSec?: number;
+  distanceKm?: number;
+  calories?: number;
+  averageHR?: number;
+  maxHR?: number;
+  avgSpeedKmh?: number;
+  maxSpeedKmh?: number;
+  avgPaceLabel?: string; // e.g. 5'42"/km
+  bestPaceLabel?: string; // e.g. 4'50"/km
+  elevationGainM?: number;
+  elevationLossM?: number;
+  aerobicTE?: number;
+  anaerobicTE?: number;
+  trainingLoad?: number;
+  trainingEffectLabel?: string;
+  vo2Max?: number;
+  avgCadence?: number;
+  maxCadence?: number;
+  cadenceUnit?: 'spm' | 'rpm';
+  avgStrideLengthCm?: number;
+  avgPowerW?: number;
+  maxPowerW?: number;
+  avgGroundContactTimeMs?: number;
+  avgVerticalOscillationCm?: number;
+  steps?: number;
+  waterEstimatedMl?: number;
+  hrZonesSec?: number[]; // [Z1, Z2, Z3, Z4, Z5] in seconds
+}
+
 export interface FitnessLog {
   id: string;
   workoutDate: string; // YYYY-MM-DD
@@ -72,6 +106,7 @@ export interface FitnessLog {
   bodyWeightKg?: number;
   exercises: ExerciseSet[];
   notes?: string;
+  garminMetrics?: GarminWorkoutMetrics;
   createdAt: string;
   updatedAt: string;
 }

@@ -254,7 +254,7 @@ export default function App() {
         const res = await fetchGarminCardioLogs(workerUrl, syncPin, {
           limit: opts?.limit ?? 30,
         });
-        const { mergedLogs, addedCount } = mergeGarminCardioLogs(
+        const { mergedLogs, addedCount, updatedCount } = mergeGarminCardioLogs(
           dataRef.current.fitnessLogs,
           res.logs
         );
@@ -264,7 +264,7 @@ export default function App() {
         };
         setSettings(nextSettings);
 
-        if (addedCount > 0) {
+        if (addedCount > 0 || updatedCount > 0) {
           markUserEdited();
           const nextData: ButlerData = {
             ...dataRef.current,
@@ -272,7 +272,13 @@ export default function App() {
           };
           setData(nextData);
           void pushUpdate(nextData);
-          notify(`已從 Garmin 同步 ${addedCount} 筆新有氧紀錄！`);
+          if (addedCount > 0 && updatedCount > 0) {
+            notify(`已同步 ${addedCount} 筆新有氧，並補齊 ${updatedCount} 筆運動表現！`);
+          } else if (addedCount > 0) {
+            notify(`已從 Garmin 同步 ${addedCount} 筆新有氧紀錄！`);
+          } else {
+            notify(`已更新 ${updatedCount} 筆 Garmin 運動表現數據！`);
+          }
         } else if (res.totalFetched === 0) {
           notify('Garmin 帳號目前查無活動紀錄');
         } else {

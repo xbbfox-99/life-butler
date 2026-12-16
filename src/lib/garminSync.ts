@@ -1,4 +1,4 @@
-import type { FitnessLog } from '../types/butler';
+import type { FitnessLog, GarminWorkoutMetrics } from '../types/butler';
 
 export interface GarminActivityItem {
   activityId: string;
@@ -8,12 +8,31 @@ export interface GarminActivityItem {
   startTimeLocal: string;
   workoutDate: string; // YYYY-MM-DD
   durationSec: number;
+  movingDurationSec?: number | null;
   distanceMeters: number;
   calories: number;
   averageHR: number | null;
   maxHR: number | null;
   averageSpeed: number | null;
+  maxSpeed?: number | null;
   elevationGain: number | null;
+  elevationLoss?: number | null;
+  aerobicTrainingEffect?: number | null;
+  anaerobicTrainingEffect?: number | null;
+  activityTrainingLoad?: number | null;
+  trainingEffectLabel?: string | null;
+  vo2Max?: number | null;
+  avgRunningCadence?: number | null;
+  maxRunningCadence?: number | null;
+  avgBikingCadence?: number | null;
+  avgStrideLengthCm?: number | null;
+  avgPowerW?: number | null;
+  maxPowerW?: number | null;
+  avgGroundContactTimeMs?: number | null;
+  avgVerticalOscillationCm?: number | null;
+  steps?: number | null;
+  waterEstimatedMl?: number | null;
+  hrZonesSec?: number[] | null;
 }
 
 export interface GarminHealthResult {
@@ -37,6 +56,36 @@ const STRENGTH_TYPE_KEYS = new Set([
   'functional_strength_training',
   'crossfit',
 ]);
+
+const TRAINING_EFFECT_LABELS: Record<string, string> = {
+  RECOVERY: '恢復訓練',
+  AEROBIC_BASE: '基礎有氧',
+  TEMPO: '節奏耐力',
+  LACTATE_THRESHOLD: '乳酸閾值',
+  VO2MAX: '最大攝氧量',
+  ANAEROBIC_CAPACITY: '無氧能力',
+  SPEED: '速度訓練',
+  SPRINT: '無氧衝刺',
+  UNKNOWN: '',
+};
+
+export function formatTrainingEffectLabel(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const key = raw.trim().toUpperCase();
+  if (key in TRAINING_EFFECT_LABELS) {
+    return TRAINING_EFFECT_LABELS[key] || undefined;
+  }
+  return raw.replace(/_/g, ' ');
+}
+
+export function speedMsToPaceLabel(speedMs?: number | null): string | undefined {
+  if (!speedMs || speedMs <= 0.2) return undefined;
+  const secPerKm = Math.round(1000 / speedMs);
+  if (secPerKm <= 0 || secPerKm > 3600) return undefined;
+  const mm = Math.floor(secPerKm / 60);
+  const ss = String(secPerKm % 60).padStart(2, '0');
+  return `${mm}'${ss}"/km`;
+}
 
 export function normalizeWorkerBaseUrl(raw: string): string {
   let clean = raw.trim();
@@ -117,6 +166,14 @@ export function isGarminStrengthActivity(typeKey: string): boolean {
   return STRENGTH_TYPE_KEYS.has((typeKey || '').toLowerCase());
 }
 
+function round1(v?: number | null): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Number(v.toFixed(1)) : undefined;
+}
+
+function round0(v?: number | null): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined;
+}
+
 export function convertGarminActivityToFitnessLog(act: GarminActivityItem): FitnessLog {
   const sportName = mapGarminTypeToSport(act.typeKey, act.activityName);
   const durationMin = Math.max(1, Math.round((act.durationSec || 0) / 60));
@@ -134,22 +191,95 @@ export function convertGarminActivityToFitnessLog(act: GarminActivityItem): Fitn
         ? `${sportName} ${distanceKm} km`
         : sportName;
 
+  const startTimeMatch = (act.startTimeLocal || '').match(/\b(\d{2}:\d{2})/);
+  const startTime = startTimeMatch ? startTimeMatch[1] : undefined;
+
+  const isPaceSport = /(跑|快走|健行)/.test(sportName);
+  const avgSpeedKmh = act.averageSpeed ? Number((act.averageSpeed * 3.6).toFixed(1)) : undefined;
+  const maxSpeedKmh = act.maxSpeed ? Number((act.maxSpeed * 3.6).toFixed(1)) : undefined;
+  const avgPaceLabel = isPaceSport ? speedMsToPaceLabel(act.averageSpeed) : undefined;
+  const bestPaceLabel = isPaceSport ? speedMsToPaceLabel(act.maxSpeed) : undefined;
+
+  // Garmin sometimes reports avgStrideLength in cm (>20) or meters (<5)
+  const rawStride = act.avgStrideLengthCm;
+  const avgStrideLengthCm =
+    typeof rawStride === 'number' && rawStride > 0
+      ? Math.round(rawStride < 5 ? rawStride * 100 : rawStride)
+      : undefined;
+
+  const isBike = Boolean(act.avgBikingCadence && !act.avgRunningCadence);
+  const avgCadence = isBike ? round0(act.avgBikingCadence) : round0(act.avgRunningCadence);
+  const maxCadence = isBike ? undefined : round0(act.maxRunningCadence);
+  const cadenceUnit: 'spm' | 'rpm' | undefined = avgCadence
+    ? isBike
+      ? 'rpm'
+      : 'spm'
+    : undefined;
+
+  const teLabel = formatTrainingEffectLabel(act.trainingEffectLabel);
+
+  const garminMetrics: GarminWorkoutMetrics = {
+    activityId: act.activityId,
+    typeKey: act.typeKey || undefined,
+    startTime,
+    durationSec: round0(act.durationSec),
+    movingDurationSec: round0(act.movingDurationSec),
+    distanceKm: distanceKm > 0 ? distanceKm : undefined,
+    calories: calories > 0 ? calories : undefined,
+    averageHR: round0(act.averageHR),
+    maxHR: round0(act.maxHR),
+    avgSpeedKmh,
+    maxSpeedKmh,
+    avgPaceLabel,
+    bestPaceLabel,
+    elevationGainM: round0(act.elevationGain),
+    elevationLossM: round0(act.elevationLoss),
+    aerobicTE: round1(act.aerobicTrainingEffect),
+    anaerobicTE: round1(act.anaerobicTrainingEffect),
+    trainingLoad: round0(act.activityTrainingLoad),
+    trainingEffectLabel: teLabel,
+    vo2Max: round0(act.vo2Max),
+    avgCadence,
+    maxCadence,
+    cadenceUnit,
+    avgStrideLengthCm,
+    avgPowerW: round0(act.avgPowerW),
+    maxPowerW: round0(act.maxPowerW),
+    avgGroundContactTimeMs: round0(act.avgGroundContactTimeMs),
+    avgVerticalOscillationCm: round1(act.avgVerticalOscillationCm),
+    steps: round0(act.steps),
+    waterEstimatedMl: round0(act.waterEstimatedMl),
+    hrZonesSec:
+      Array.isArray(act.hrZonesSec) &&
+      act.hrZonesSec.length === 5 &&
+      act.hrZonesSec.some((s) => s > 0)
+        ? act.hrZonesSec.map((s) => Math.round(s))
+        : undefined,
+  };
+
   const noteParts: string[] = ['⌚ Garmin 同步'];
-  if (act.averageHR) {
+  if (garminMetrics.averageHR) {
     noteParts.push(
-      act.maxHR
-        ? `平均心率 ${Math.round(act.averageHR)} bpm（最高 ${Math.round(act.maxHR)}）`
-        : `平均心率 ${Math.round(act.averageHR)} bpm`
+      garminMetrics.maxHR
+        ? `均心率 ${garminMetrics.averageHR} / 最高 ${garminMetrics.maxHR} bpm`
+        : `均心率 ${garminMetrics.averageHR} bpm`
     );
   }
-  if (act.elevationGain && act.elevationGain >= 5) {
-    noteParts.push(`爬升 ${Math.round(act.elevationGain)} m`);
+  if (garminMetrics.trainingEffectLabel || garminMetrics.aerobicTE) {
+    const teStr = [
+      garminMetrics.trainingEffectLabel,
+      garminMetrics.aerobicTE ? `有氧 ${garminMetrics.aerobicTE}` : '',
+      garminMetrics.anaerobicTE ? `無氧 ${garminMetrics.anaerobicTE}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (teStr) noteParts.push(teStr);
   }
-  if (act.startTimeLocal) {
-    const timeMatch = act.startTimeLocal.match(/\b(\d{2}:\d{2})/);
-    if (timeMatch) {
-      noteParts.push(`開始 ${timeMatch[1]}`);
-    }
+  if (garminMetrics.trainingLoad) {
+    noteParts.push(`負荷 ${garminMetrics.trainingLoad}`);
+  }
+  if (garminMetrics.elevationGainM && garminMetrics.elevationGainM >= 5) {
+    noteParts.push(`爬升 ${garminMetrics.elevationGainM}m`);
   }
 
   const nowIso = new Date().toISOString();
@@ -175,6 +305,7 @@ export function convertGarminActivityToFitnessLog(act: GarminActivityItem): Fitn
       },
     ],
     notes: noteParts.join(' · '),
+    garminMetrics,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -320,30 +451,68 @@ export async function fetchGarminCardioLogs(
   };
 }
 
+function countMetricsKeys(m?: GarminWorkoutMetrics): number {
+  if (!m) return 0;
+  return Object.values(m).filter((v) => v !== undefined && v !== null).length;
+}
+
 export function mergeGarminCardioLogs(
   existingLogs: FitnessLog[],
   incomingLogs: FitnessLog[]
-): { mergedLogs: FitnessLog[]; addedCount: number; skippedCount: number } {
-  const existingIds = new Set(existingLogs.map((l) => l.id));
-  const toAdd: FitnessLog[] = [];
-  let skippedCount = 0;
+): {
+  mergedLogs: FitnessLog[];
+  addedCount: number;
+  updatedCount: number;
+  skippedCount: number;
+} {
+  const incomingById = new Map<string, FitnessLog>();
+  for (const inc of incomingLogs) {
+    incomingById.set(inc.id, inc);
+  }
 
-  for (const log of incomingLogs) {
-    if (existingIds.has(log.id)) {
-      skippedCount += 1;
-    } else {
-      existingIds.add(log.id);
-      toAdd.push(log);
+  let updatedCount = 0;
+  let skippedCount = 0;
+  const seenIds = new Set<string>();
+
+  const nextExisting = existingLogs.map((existing) => {
+    seenIds.add(existing.id);
+    const inc = incomingById.get(existing.id);
+    if (!inc) return existing;
+
+    // If existing Garmin record lacks rich metrics (or incoming has richer v2 metrics), backfill it
+    if (
+      inc.garminMetrics &&
+      countMetricsKeys(inc.garminMetrics) > countMetricsKeys(existing.garminMetrics)
+    ) {
+      updatedCount += 1;
+      return {
+        ...existing,
+        garminMetrics: inc.garminMetrics,
+        notes: existing.notes?.startsWith('⌚ Garmin 同步') ? inc.notes : existing.notes,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    skippedCount += 1;
+    return existing;
+  });
+
+  const toAdd: FitnessLog[] = [];
+  for (const inc of incomingLogs) {
+    if (!seenIds.has(inc.id)) {
+      seenIds.add(inc.id);
+      toAdd.push(inc);
     }
   }
 
-  const mergedLogs = [...toAdd, ...existingLogs].sort((a, b) =>
+  const mergedLogs = [...toAdd, ...nextExisting].sort((a, b) =>
     b.workoutDate.localeCompare(a.workoutDate)
   );
 
   return {
     mergedLogs,
     addedCount: toAdd.length,
+    updatedCount,
     skippedCount,
   };
 }

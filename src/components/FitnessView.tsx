@@ -36,6 +36,7 @@ import type {
 import { BarbellMixCalculator } from './BarbellMixCalculator';
 import { ExerciseIllustration } from './ExerciseIllustration';
 import { FitnessCharts } from './FitnessCharts';
+import { GarminMetricsPanel } from './GarminMetricsPanel';
 import { MuscleDiagram } from './MuscleDiagram';
 import { RestTimerCard, RestTimerMiniBar, useRestTimer } from './RestTimer';
 
@@ -904,6 +905,10 @@ export function FitnessView({
     const calNum = cardioCalories ? Number(cardioCalories) : 0;
     const autoTitle = distNum > 0 ? `${sportName} ${distNum} km` : sportName;
 
+    const existingCardio = editingCardioId
+      ? logs.find((l) => l.id === editingCardioId)
+      : undefined;
+
     const payload: Omit<FitnessLog, 'id' | 'createdAt' | 'updatedAt'> = {
       title: cardioTitle.trim() || autoTitle,
       workoutDate: cardioDate,
@@ -926,6 +931,7 @@ export function FitnessView({
         },
       ],
       notes: cardioNotes.trim() || undefined,
+      garminMetrics: existingCardio?.garminMetrics,
     };
 
     if (editingCardioId) {
@@ -1208,13 +1214,21 @@ export function FitnessView({
               {filteredCardioLogs.map((log) => {
                 const meta = getCardioMeta(log);
                 const isGarmin = log.id.startsWith('garmin-');
+                const gm = log.garminMetrics;
+                const hasMetrics = Boolean(gm);
+                const isExpanded =
+                  hasMetrics && (Boolean(expandedLogIds[log.id]) || highlightId === log.id);
+                const displayPace = gm?.avgPaceLabel || meta.paceLabel;
+
                 return (
                   <article
                     key={log.id}
                     className={`record-item ${highlightId === log.id ? 'highlight' : ''}`}
+                    style={hasMetrics ? { cursor: 'pointer' } : undefined}
+                    onClick={hasMetrics ? () => toggleExpandLog(log.id) : undefined}
                   >
                     <div className="record-top">
-                      <div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="record-meta" style={{ marginBottom: 4 }}>
                           <span className="badge badge-fit">{meta.sport}</span>
                           {isGarmin && (
@@ -1234,9 +1248,44 @@ export function FitnessView({
                           </span>
                           <span>· {log.durationMin} 分鐘</span>
                         </div>
-                        <h3 className="record-title">{log.title}</h3>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <h3 className="record-title">{log.title}</h3>
+                          {hasMetrics && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                fontSize: 12,
+                                fontWeight: 600,
+                                color: 'var(--brand)',
+                              }}
+                            >
+                              {isExpanded ? (
+                                <>
+                                  收合表現 <ChevronUp size={14} />
+                                </>
+                              ) : (
+                                <>
+                                  運動表現 <ChevronDown size={14} />
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
                           className="btn-ghost"
@@ -1260,15 +1309,24 @@ export function FitnessView({
                       </div>
                     </div>
 
-                    {(meta.distanceKm || meta.paceLabel || meta.calories) && (
+                    {(meta.distanceKm || displayPace || meta.calories || gm?.averageHR) && (
                       <div className="record-meta">
                         {meta.distanceKm && <span>距離 {meta.distanceKm} km</span>}
-                        {meta.paceLabel && <span>配速 {meta.paceLabel}</span>}
-                        {meta.calories && <span>約 {meta.calories} kcal</span>}
+                        {displayPace && <span>配速 {displayPace}</span>}
+                        {!displayPace && gm?.avgSpeedKmh && <span>均速 {gm.avgSpeedKmh} km/h</span>}
+                        {gm?.averageHR && <span>均心率 {gm.averageHR} bpm</span>}
+                        {meta.calories && <span>{meta.calories} kcal</span>}
+                        {gm?.trainingEffectLabel && (
+                          <span style={{ color: 'var(--brand)', fontWeight: 600 }}>
+                            {gm.trainingEffectLabel}
+                          </span>
+                        )}
                       </div>
                     )}
 
-                    {log.notes && <p className="record-notes">{log.notes}</p>}
+                    {isExpanded && gm && <GarminMetricsPanel metrics={gm} />}
+
+                    {log.notes && !isExpanded && <p className="record-notes">{log.notes}</p>}
                   </article>
                 );
               })}
