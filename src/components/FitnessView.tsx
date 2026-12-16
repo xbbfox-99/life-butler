@@ -1347,6 +1347,7 @@ export function FitnessView({
                       <GarminMetricsPanel
                         title={log.title}
                         workoutDate={log.workoutDate}
+                        durationMin={log.durationMin}
                         metrics={gm}
                         sportName={meta.sport}
                         canLoadSeries={garminConfigured}

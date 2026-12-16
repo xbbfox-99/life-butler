@@ -6,6 +6,7 @@ import { GarminRouteMap } from './GarminRouteMap';
 interface GarminMetricsPanelProps {
   title: string;
   workoutDate: string;
+  durationMin: number;
   metrics: GarminWorkoutMetrics;
   sportName?: string;
   canLoadSeries?: boolean;
@@ -378,6 +379,7 @@ function InteractiveSeriesChart({
 export function GarminMetricsPanel({
   title,
   workoutDate,
+  durationMin,
   metrics,
   sportName = '',
   canLoadSeries = false,
@@ -649,6 +651,9 @@ export function GarminMetricsPanel({
         <GarminRouteMap
           title={title}
           workoutDate={workoutDate}
+          sportName={sportName || '有氧運動'}
+          durationMin={durationMin}
+          metrics={metrics}
           startTime={metrics.startTime}
           series={metrics.series}
           activeTimeSec={scrubTimeSec}
