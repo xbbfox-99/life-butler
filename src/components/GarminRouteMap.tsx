@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import { Download, Film, MapPin, Moon, Sun } from 'lucide-react';
 import { downloadGpxFile } from '../lib/garminFitParser';
 import type { GarminTrackPoint, GarminWorkoutMetrics } from '../types/butler';
@@ -18,7 +19,7 @@ interface GarminRouteMapProps {
 const TILE_SIZE = 256;
 const VIEW_W = 440;
 const VIEW_H = 240;
-const PAD = 30;
+const PAD = 28;
 
 function projectWorld(lat: number, lng: number, zoom: number): { x: number; y: number } {
   const sinLat = Math.sin((lat * Math.PI) / 180);
@@ -41,10 +42,10 @@ export function GarminRouteMap({
 }: GarminRouteMapProps) {
   const [nightMap, setNightMap] = useState(true);
   const [showReplay, setShowReplay] = useState(false);
-  const [vectorPreview, setVectorPreview] = useState<{
-    dataUrl: string;
-    projected: { x: number; y: number }[];
-  } | null>(null);
+  const [liveProjected, setLiveProjected] = useState<{ x: number; y: number }[] | null>(null);
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
 
   const gpsPoints = useMemo(
     () =>
@@ -55,54 +56,102 @@ export function GarminRouteMap({
     [series]
   );
 
-  // Render crisp Strava-style clean dark vector map for night card preview
-  useEffect(() => {
-    if (!nightMap || gpsPoints.length < 2) {
-      setVectorPreview(null);
-      return;
-    }
-    let cancelled = false;
-
-    import('../lib/stravaDarkMap')
-      .then((m) =>
-        m.renderStravaDarkMapSnapshot({
-          width: VIEW_W,
-          height: VIEW_H,
-          points: gpsPoints,
-          padding: { top: PAD, bottom: PAD, left: PAD, right: PAD },
-          showLabels: true,
-        })
-      )
-      .then((snap) => {
-        if (cancelled) return;
-        setVectorPreview({
-          dataUrl: snap.canvas.toDataURL('image/png'),
-          projected: snap.projected,
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setVectorPreview(null);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [nightMap, gpsPoints]);
-
-  const fallbackLayout = useMemo(() => {
+  const boundsInfo = useMemo(() => {
     if (gpsPoints.length < 2) return null;
-
     let minLat = Infinity;
     let maxLat = -Infinity;
     let minLng = Infinity;
     let maxLng = -Infinity;
-
     for (const p of gpsPoints) {
       if (p.lat < minLat) minLat = p.lat;
       if (p.lat > maxLat) maxLat = p.lat;
       if (p.lng < minLng) minLng = p.lng;
       if (p.lng > maxLng) maxLng = p.lng;
     }
+    return {
+      minLat,
+      maxLat,
+      minLng,
+      maxLng,
+      bounds: [
+        [minLng, minLat],
+        [maxLng, maxLat],
+      ] as [[number, number], [number, number]],
+      center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2] as [number, number],
+    };
+  }, [gpsPoints]);
+
+  // Mount real visible Strava-dark MapLibre map inside card when nightMap is true
+  useEffect(() => {
+    const container = mapContainerRef.current;
+    if (!nightMap || !container || !boundsInfo) {
+      setLiveProjected(null);
+      return;
+    }
+
+    let cancelled = false;
+    let map: MapLibreMap | null = null;
+
+    const syncProjection = () => {
+      if (!map || !container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sx = VIEW_W / rect.width;
+      const sy = VIEW_H / rect.height;
+      setLiveProjected(
+        gpsPoints.map((p) => {
+          const pt = map!.project([p.lng, p.lat]);
+          return { x: pt.x * sx, y: pt.y * sy };
+        })
+      );
+    };
+
+    import('../lib/stravaDarkMap')
+      .then(async (mod) => {
+        const style = await mod.getStravaDarkStyle(true);
+        if (cancelled) return;
+
+        map = mod.createLiveStravaMap({
+          container,
+          style,
+          center: boundsInfo.center,
+          zoom: 14,
+          interactive: false,
+        });
+        mapRef.current = map;
+
+        map.once('load', () => {
+          if (cancelled || !map) return;
+          map.fitBounds(boundsInfo.bounds, {
+            padding: PAD,
+            maxZoom: 16.5,
+            duration: 0,
+          });
+          syncProjection();
+        });
+        map.on('resize', syncProjection);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveProjected(null);
+      });
+
+    return () => {
+      cancelled = true;
+      mapRef.current = null;
+      if (map) {
+        try {
+          map.remove();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [nightMap, boundsInfo, gpsPoints]);
+
+  // Day-mode OpenStreetMap fallback layout
+  const dayLayout = useMemo(() => {
+    if (!boundsInfo) return null;
+    const { minLat, maxLat, minLng, maxLng } = boundsInfo;
 
     let zoom = 16;
     for (let z = 17; z >= 10; z -= 1) {
@@ -122,11 +171,7 @@ export function GarminRouteMap({
 
     const projected = gpsPoints.map((p) => {
       const w = projectWorld(p.lat, p.lng, zoom);
-      return {
-        ...p,
-        x: w.x - originX,
-        y: w.y - originY,
-      };
+      return { ...p, x: w.x - originX, y: w.y - originY };
     });
 
     const maxTileIdx = Math.pow(2, zoom) - 1;
@@ -148,19 +193,19 @@ export function GarminRouteMap({
     }
 
     return { projected, tiles };
-  }, [gpsPoints]);
+  }, [boundsInfo, gpsPoints]);
 
   const activeProjected = useMemo(() => {
-    if (!fallbackLayout) return null;
-    if (nightMap && vectorPreview && vectorPreview.projected.length === gpsPoints.length) {
+    if (!dayLayout) return null;
+    if (nightMap && liveProjected && liveProjected.length === gpsPoints.length) {
       return gpsPoints.map((p, idx) => ({
         ...p,
-        x: vectorPreview.projected[idx].x,
-        y: vectorPreview.projected[idx].y,
+        x: liveProjected[idx].x,
+        y: liveProjected[idx].y,
       }));
     }
-    return fallbackLayout.projected;
-  }, [fallbackLayout, nightMap, vectorPreview, gpsPoints]);
+    return dayLayout.projected;
+  }, [dayLayout, nightMap, liveProjected, gpsPoints]);
 
   const pathD = useMemo(() => {
     if (!activeProjected) return '';
@@ -183,11 +228,10 @@ export function GarminRouteMap({
     return best;
   }, [activeProjected, activeTimeSec]);
 
-  if (!fallbackLayout || !activeProjected) return null;
+  if (!dayLayout || !activeProjected) return null;
 
   const startPt = activeProjected[0];
   const endPt = activeProjected[activeProjected.length - 1];
-  const usingVector = nightMap && Boolean(vectorPreview);
 
   return (
     <>
@@ -271,59 +315,42 @@ export function GarminRouteMap({
             background: nightMap ? '#252C36' : '#E9EEF5',
           }}
         >
-          {usingVector && vectorPreview ? (
-            <img
-              src={vectorPreview.dataUrl}
-              alt=""
+          {nightMap ? (
+            <div
+              ref={mapContainerRef}
               style={{
                 position: 'absolute',
                 inset: 0,
                 width: '100%',
                 height: '100%',
-                display: 'block',
-                pointerEvents: 'none',
+                zIndex: 0,
               }}
             />
           ) : (
-            <>
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  pointerEvents: 'none',
-                  filter: nightMap
-                    ? 'invert(100%) hue-rotate(180deg) brightness(0.8) contrast(1.08) saturate(0.65)'
-                    : undefined,
-                }}
-              >
-                {fallbackLayout.tiles.map((tile) => (
-                  <img
-                    key={tile.key}
-                    src={tile.url}
-                    alt=""
-                    loading="eager"
-                    style={{
-                      position: 'absolute',
-                      left: `${(tile.x / VIEW_W) * 100}%`,
-                      top: `${(tile.y / VIEW_H) * 100}%`,
-                      width: `${(TILE_SIZE / VIEW_W) * 100}%`,
-                      height: `${(TILE_SIZE / VIEW_H) * 100}%`,
-                      display: 'block',
-                    }}
-                  />
-                ))}
-              </div>
-              {nightMap && (
-                <div
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+              }}
+            >
+              {dayLayout.tiles.map((tile) => (
+                <img
+                  key={tile.key}
+                  src={tile.url}
+                  alt=""
+                  loading="eager"
                   style={{
                     position: 'absolute',
-                    inset: 0,
-                    pointerEvents: 'none',
-                    background: 'rgba(10, 20, 44, 0.28)',
+                    left: `${(tile.x / VIEW_W) * 100}%`,
+                    top: `${(tile.y / VIEW_H) * 100}%`,
+                    width: `${(TILE_SIZE / VIEW_W) * 100}%`,
+                    height: `${(TILE_SIZE / VIEW_H) * 100}%`,
+                    display: 'block',
                   }}
                 />
-              )}
-            </>
+              ))}
+            </div>
           )}
 
           <svg
@@ -334,6 +361,7 @@ export function GarminRouteMap({
               width: '100%',
               height: '100%',
               display: 'block',
+              pointerEvents: 'none',
             }}
             role="img"
             aria-label="GPS 跑步路線圖"
@@ -391,7 +419,6 @@ export function GarminRouteMap({
               </>
             )}
 
-            {/* Start marker (green) */}
             <circle
               cx={startPt.x}
               cy={startPt.y}
@@ -401,7 +428,6 @@ export function GarminRouteMap({
               strokeWidth="2.1"
             />
 
-            {/* End marker (red) */}
             <circle
               cx={endPt.x}
               cy={endPt.y}
@@ -411,7 +437,6 @@ export function GarminRouteMap({
               strokeWidth="2.1"
             />
 
-            {/* Live synchronized scrub position dot */}
             {activeDot && (
               <g>
                 <circle cx={activeDot.x} cy={activeDot.y} r="10.5" fill="#38BDF8" opacity="0.32" />
@@ -427,7 +452,6 @@ export function GarminRouteMap({
             )}
           </svg>
 
-          {/* Legend */}
           <div
             style={{
               position: 'absolute',

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import {
+  Crosshair,
   EyeOff,
   Film,
   Image as ImageIcon,
+  Minus,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Sparkles,
   X,
@@ -39,17 +43,6 @@ const ROUTE_THEMES: { id: RouteTheme; label: string; color: string; glow: string
   { id: 'emerald', label: '電光極光', color: '#34D399', glow: '#10B981' },
 ];
 
-const TILE_SIZE = 256;
-
-function projectWorld(lat: number, lng: number, zoom: number): { x: number; y: number } {
-  const sinLat = Math.sin((lat * Math.PI) / 180);
-  const clampedSin = Math.max(-0.9999, Math.min(0.9999, sinLat));
-  const scale = TILE_SIZE * Math.pow(2, zoom);
-  const x = ((lng + 180) / 360) * scale;
-  const y = (0.5 - Math.log((1 + clampedSin) / (1 - clampedSin)) / (4 * Math.PI)) * scale;
-  return { x, y };
-}
-
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const R = 6371;
@@ -78,7 +71,7 @@ function kmhToPace(kmh?: number): string {
 }
 
 const GRADIENT_STOPS: [number, [number, number, number]][] = [
-  [0.0, [56, 189, 248]], // #38BDF8 Sky Blue (slow / easy)
+  [0.0, [56, 189, 248]], // #38BDF8 Sky Blue (slow)
   [0.33, [52, 211, 153]], // #34D399 Aurora Emerald (steady)
   [0.66, [250, 204, 21]], // #FACC15 Warm Yellow (tempo)
   [0.85, [251, 146, 60]], // #FB923C Neon Orange (fast)
@@ -101,22 +94,11 @@ function ratioToGradientColor(rawRatio: number): string {
   return 'rgb(244, 63, 94)';
 }
 
-function valueToGradientColor(
-  val: number | undefined,
-  minVal: number,
-  maxVal: number
-): string {
+function valueToGradientColor(val: number | undefined, minVal: number, maxVal: number): string {
   if (typeof val !== 'number' || !Number.isFinite(val) || maxVal <= minVal) {
     return '#38BDF8';
   }
   return ratioToGradientColor((val - minVal) / (maxVal - minVal));
-}
-
-interface LoadedTile {
-  img: HTMLImageElement;
-  x: number;
-  y: number;
-  needsInvert: boolean;
 }
 
 function drawRoundedRect(
@@ -155,26 +137,22 @@ export function GarminRouteReplayModal({
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [playing, setPlaying] = useState<boolean>(true);
   const [progress, setProgress] = useState<number>(0);
-  const [tilesReady, setTilesReady] = useState<boolean>(false);
+  const [mapReady, setMapReady] = useState<boolean>(false);
+  const [mapError, setMapError] = useState<string | null>(null);
   const [recording, setRecording] = useState<boolean>(false);
   const [recordMsg, setRecordMsg] = useState<string | null>(null);
   const [cleanMode, setCleanMode] = useState<boolean>(false);
+  const [mapTick, setMapTick] = useState<number>(0);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const tilesRef = useRef<LoadedTile[]>([]);
-  const vectorSnapRef = useRef<{
-    canvas: HTMLCanvasElement;
-    projected: { x: number; y: number }[];
-  } | null>(null);
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<MapLibreMap | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const progressRef = useRef<number>(0);
-  const playingRef = useRef<boolean>(true);
 
   progressRef.current = progress;
-  playingRef.current = playing;
-
   const { w: canvasW, h: canvasH } = ASPECT_CONFIG[aspect];
 
-  // Filter GPS points & precompute cumulative distances + pace/HR gradient bounds
+  // Enrich GPS track with cumulative distances & percentile pace/HR bounds
   const track = useMemo(() => {
     const gps = series.filter(
       (p): p is GarminTrackPoint & { lat: number; lng: number } =>
@@ -183,7 +161,17 @@ export function GarminRouteReplayModal({
     if (gps.length < 2) return null;
 
     let cumDist = 0;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+
     const enriched = gps.map((p, i) => {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+
       let segKm = 0;
       let derivedSpd = p.spd;
       if (i > 0) {
@@ -205,7 +193,6 @@ export function GarminRouteReplayModal({
     const minHr = hrs.length ? Math.min(...hrs) : 110;
     const maxHr = hrs.length ? Math.max(...hrs) : 185;
 
-    // Use 10th-95th percentile of moving speeds so traffic-light stops don't flatten the pace gradient
     const movingSpds = enriched
       .map((p) => p.spd)
       .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 2.0)
@@ -221,6 +208,11 @@ export function GarminRouteReplayModal({
 
     return {
       points: enriched.map((p) => ({ ...p, distKm: p.cumKm * distScale })),
+      bounds: [
+        [minLng, minLat],
+        [maxLng, maxLat],
+      ] as [[number, number], [number, number]],
+      center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2] as [number, number],
       totalKm: targetKm,
       totalSec: metrics.durationSec || enriched[enriched.length - 1].t || durationMin * 60,
       minHr,
@@ -230,236 +222,240 @@ export function GarminRouteReplayModal({
     };
   }, [series, metrics.distanceKm, metrics.durationSec, durationMin]);
 
-  // Compute Web Mercator viewport & fallback tile URLs + padding for Strava Dark Vector Map
-  const mapPlan = useMemo(() => {
-    if (!track) return null;
+  const fitRouteInView = useCallback(
+    (animate = true) => {
+      const map = mapInstanceRef.current;
+      const el = mapContainerRef.current;
+      if (!map || !el || !track) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
 
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLng = Infinity;
-    let maxLng = -Infinity;
+      // Scale safe paddings proportionally to the live CSS frame size
+      const topRatio = aspect === 'story' ? 190 / 1280 : 120 / canvasH;
+      const bottomRatio = aspect === 'story' ? 320 / 1280 : 230 / canvasH;
+      const sideRatio = 68 / canvasW;
 
-    for (const p of track.points) {
-      if (p.lat < minLat) minLat = p.lat;
-      if (p.lat > maxLat) maxLat = p.lat;
-      if (p.lng < minLng) minLng = p.lng;
-      if (p.lng > maxLng) maxLng = p.lng;
-    }
+      map.fitBounds(track.bounds, {
+        padding: {
+          top: Math.round(rect.height * topRatio),
+          bottom: Math.round(rect.height * bottomRatio),
+          left: Math.round(rect.width * sideRatio),
+          right: Math.round(rect.width * sideRatio),
+        },
+        maxZoom: 16.5,
+        duration: animate ? 300 : 0,
+      });
+    },
+    [track, aspect, canvasW, canvasH]
+  );
 
-    // Reserve top header + bottom HUD card area so route centers in the clean map zone
-    const topSafe = aspect === 'story' ? 190 : 120;
-    const bottomSafe = aspect === 'story' ? 320 : 230;
-    const sideSafe = 68;
-    const availW = canvasW - sideSafe * 2;
-    const availH = canvasH - topSafe - bottomSafe;
-
-    const maxZoomAllowed = showLabels ? 17 : 16;
-    let zoom = maxZoomAllowed;
-    for (let z = maxZoomAllowed; z >= 10; z -= 1) {
-      const nw = projectWorld(maxLat, minLng, z);
-      const se = projectWorld(minLat, maxLng, z);
-      if (Math.abs(se.x - nw.x) <= availW && Math.abs(se.y - nw.y) <= availH) {
-        zoom = z;
-        break;
-      }
-      zoom = z;
-    }
-
-    const nw = projectWorld(maxLat, minLng, zoom);
-    const se = projectWorld(minLat, maxLng, zoom);
-    const routeCenterX = (nw.x + se.x) / 2;
-    const routeCenterY = (nw.y + se.y) / 2;
-    const targetCenterX = canvasW / 2;
-    const targetCenterY = topSafe + availH / 2;
-    const originX = routeCenterX - targetCenterX;
-    const originY = routeCenterY - targetCenterY;
-
-    const projected = track.points.map((p) => {
-      const w = projectWorld(p.lat, p.lng, zoom);
-      return {
-        ...p,
-        x: w.x - originX,
-        y: w.y - originY,
-      };
-    });
-
-    const maxTileIdx = Math.pow(2, zoom) - 1;
-    const tileMinX = Math.max(0, Math.floor(originX / TILE_SIZE));
-    const tileMaxX = Math.min(maxTileIdx, Math.floor((originX + canvasW) / TILE_SIZE));
-    const tileMinY = Math.max(0, Math.floor(originY / TILE_SIZE));
-    const tileMaxY = Math.min(maxTileIdx, Math.floor((originY + canvasH) / TILE_SIZE));
-
-    const tileSpecs: { url: string; x: number; y: number; needsInvert: boolean }[] = [];
-    for (let tx = tileMinX; tx <= tileMaxX; tx += 1) {
-      for (let ty = tileMinY; ty <= tileMaxY; ty += 1) {
-        tileSpecs.push({
-          url: showLabels
-            ? `https://tile.openstreetmap.org/${zoom}/${tx}/${ty}.png`
-            : `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${zoom}/${ty}/${tx}`,
-          x: tx * TILE_SIZE - originX,
-          y: ty * TILE_SIZE - originY,
-          needsInvert: showLabels,
-        });
-      }
-    }
-
-    return {
-      projected,
-      tileSpecs,
-      padding: { top: topSafe, bottom: bottomSafe, left: sideSafe, right: sideSafe },
-    };
-  }, [track, aspect, canvasW, canvasH, showLabels]);
-
-  // Primary: render clean Strava-style dark vector map via MapLibre + OpenFreeMap
-  // Fallback: raster tiles if WebGL or OpenFreeMap is unavailable
+  // Mount live interactive Strava-style dark vector MapLibre instance inside the preview frame
   useEffect(() => {
-    if (!mapPlan || !track) return;
-    let cancelled = false;
-    setTilesReady(false);
-    vectorSnapRef.current = null;
-    tilesRef.current = [];
+    const container = mapContainerRef.current;
+    if (!container || !track) return;
 
-    const loadFallbackTiles = () => {
-      const loaded: LoadedTile[] = [];
-      let settled = 0;
-      const total = mapPlan.tileSpecs.length;
-      const finishOne = () => {
-        settled += 1;
-        if (!cancelled) {
-          tilesRef.current = [...loaded];
-          if (settled >= total) {
-            setTilesReady(true);
-          }
-        }
-      };
-      for (const spec of mapPlan.tileSpecs) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          loaded.push({ img, x: spec.x, y: spec.y, needsInvert: spec.needsInvert });
-          finishOne();
-        };
-        img.onerror = () => {
-          finishOne();
-        };
-        img.src = spec.url;
-      }
-    };
+    let cancelled = false;
+    let map: MapLibreMap | null = null;
+    setMapReady(false);
+    setMapError(null);
 
     import('../lib/stravaDarkMap')
-      .then((m) =>
-        m.renderStravaDarkMapSnapshot({
-          width: canvasW,
-          height: canvasH,
-          points: track.points,
-          padding: mapPlan.padding,
-          showLabels,
-        })
-      )
-      .then((snap) => {
+      .then(async (mod) => {
+        const style = await mod.getStravaDarkStyle(true);
         if (cancelled) return;
-        vectorSnapRef.current = snap;
-        setTilesReady(true);
+
+        map = mod.createLiveStravaMap({
+          container,
+          style,
+          center: track.center,
+          zoom: 14.5,
+          interactive: true,
+        });
+        mapInstanceRef.current = map;
+
+        const onViewChange = () => {
+          setMapTick((n) => n + 1);
+        };
+
+        map.on('move', onViewChange);
+        map.on('zoom', onViewChange);
+        map.on('resize', onViewChange);
+
+        map.once('load', () => {
+          if (cancelled || !map) return;
+          setMapReady(true);
+          fitRouteInView(false);
+          setMapTick((n) => n + 1);
+        });
+
+        map.on('error', (ev) => {
+          const msg = ev?.error?.message || '';
+          if (msg && !msg.includes('sprite') && !msg.includes('glyph')) {
+            setMapError(`地圖載入異常：${msg}`);
+          }
+        });
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
-          loadFallbackTiles();
+          setMapError(err instanceof Error ? err.message : '無法初始化向量地圖');
         }
       });
 
     return () => {
       cancelled = true;
-    };
-  }, [mapPlan, track, canvasW, canvasH, showLabels]);
-
-  // Render a single animation frame at progress p in [0, 1]
-  const drawFrame = useCallback(
-    (p: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas || !mapPlan || !track) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const vecSnap = vectorSnapRef.current;
-      const pts =
-        vecSnap && vecSnap.projected.length === mapPlan.projected.length
-          ? mapPlan.projected.map((orig, idx) => ({
-              ...orig,
-              x: vecSnap.projected[idx].x,
-              y: vecSnap.projected[idx].y,
-            }))
-          : mapPlan.projected;
-      const themeSpec = ROUTE_THEMES.find((t) => t.id === routeTheme) || ROUTE_THEMES[0];
-
-      // 1. Deep Strava night slate base background
-      ctx.fillStyle = '#252C36';
-      ctx.fillRect(0, 0, canvasW, canvasH);
-
-      // 2. Crisp Strava-style vector map snapshot (or raster fallback)
-      if (vecSnap) {
-        ctx.drawImage(vecSnap.canvas, 0, 0, canvasW, canvasH);
-      } else if (tilesRef.current.length > 0) {
-        ctx.save();
-        if (tilesRef.current[0]?.needsInvert) {
-          ctx.filter =
-            'invert(100%) hue-rotate(180deg) brightness(0.78) contrast(1.08) saturate(0.65)';
-        } else {
-          ctx.filter = 'brightness(0.88) contrast(1.12)';
-        }
-        for (const tile of tilesRef.current) {
-          ctx.drawImage(tile.img, tile.x, tile.y, TILE_SIZE, TILE_SIZE);
-        }
-        ctx.restore();
-        ctx.fillStyle = 'rgba(10, 20, 44, 0.28)';
-        ctx.fillRect(0, 0, canvasW, canvasH);
-      } else {
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-        ctx.lineWidth = 1;
-        for (let gx = 0; gx < canvasW; gx += 40) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, canvasH);
-          ctx.stroke();
-        }
-        for (let gy = 0; gy < canvasH; gy += 40) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(canvasW, gy);
-          ctx.stroke();
+      mapInstanceRef.current = null;
+      if (map) {
+        try {
+          map.remove();
+        } catch {
+          // ignore
         }
       }
+    };
+    // Only recreate map if the underlying track changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track]);
 
-      // 3. Top & bottom cinematic dark gradients for crisp readable typography
-      const topGrad = ctx.createLinearGradient(0, 0, 0, aspect === 'story' ? 250 : 170);
-      topGrad.addColorStop(0, 'rgba(6, 10, 20, 0.92)');
-      topGrad.addColorStop(0.65, 'rgba(6, 10, 20, 0.52)');
-      topGrad.addColorStop(1, 'rgba(6, 10, 20, 0)');
+  // Resize & re-fit map smoothly when aspect ratio or cleanMode changes
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !mapReady) return;
+    const id = window.setTimeout(() => {
+      map.resize();
+      fitRouteInView(false);
+      setMapTick((n) => n + 1);
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [aspect, cleanMode, mapReady, fitRouteInView]);
+
+  // Toggle road/park labels instantly without reloading map or losing zoom/pan!
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !mapReady) return;
+    try {
+      const style = map.getStyle();
+      if (!style?.layers) return;
+      for (const layer of style.layers) {
+        if (layer.type === 'symbol') {
+          map.setLayoutProperty(layer.id, 'visibility', showLabels ? 'visible' : 'none');
+        }
+      }
+    } catch {
+      // ignore if style still transitioning
+    }
+  }, [showLabels, mapReady]);
+
+  // Project track points into target canvasW x canvasH coordinates using the LIVE map viewport
+  const projectPointsToCanvas = useCallback((): {
+    x: number;
+    y: number;
+    t: number;
+    hr?: number;
+    cad?: number;
+    spd?: number;
+    distKm: number;
+  }[] => {
+    if (!track) return [];
+    const map = mapInstanceRef.current;
+    const el = mapContainerRef.current;
+
+    if (map && el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const sx = canvasW / rect.width;
+        const sy = canvasH / rect.height;
+        return track.points.map((p) => {
+          const pt = map.project([p.lng, p.lat]);
+          return {
+            x: pt.x * sx,
+            y: pt.y * sy,
+            t: p.t,
+            hr: p.hr,
+            cad: p.cad,
+            spd: p.spd,
+            distKm: p.distKm,
+          };
+        });
+      }
+    }
+
+    // Fallback normalized projection before map finishes loading
+    const [[minLng, minLat], [maxLng, maxLat]] = track.bounds;
+    const topSafe = aspect === 'story' ? 190 : 120;
+    const bottomSafe = aspect === 'story' ? 320 : 230;
+    const sideSafe = 68;
+    const availW = canvasW - sideSafe * 2;
+    const availH = canvasH - topSafe - bottomSafe;
+    const spanLng = Math.max(0.0001, maxLng - minLng);
+    const spanLat = Math.max(0.0001, maxLat - minLat);
+    const cosLat = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180);
+    const scale = Math.min(availW / (spanLng * cosLat), availH / spanLat);
+    const midLng = (minLng + maxLng) / 2;
+    const midLat = (minLat + maxLat) / 2;
+    const cx = canvasW / 2;
+    const cy = topSafe + availH / 2;
+
+    return track.points.map((p) => ({
+      x: cx + (p.lng - midLng) * cosLat * scale,
+      y: cy - (p.lat - midLat) * scale,
+      t: p.t,
+      hr: p.hr,
+      cad: p.cad,
+      spd: p.spd,
+      distKm: p.distKm,
+    }));
+  }, [track, canvasW, canvasH, aspect]);
+
+  // Draw route + glowing comet + top header + legend + bottom frosted HUD card onto any 2D canvas
+  const drawOverlay = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      p: number,
+      clearFirst: boolean,
+      projectedOverride?: ReturnType<typeof projectPointsToCanvas>
+    ) => {
+      if (!track) return;
+      const pts = projectedOverride || projectPointsToCanvas();
+      if (pts.length < 2) return;
+
+      const themeSpec = ROUTE_THEMES.find((t) => t.id === routeTheme) || ROUTE_THEMES[0];
+
+      if (clearFirst) {
+        ctx.clearRect(0, 0, canvasW, canvasH);
+      }
+
+      // 1. Top & bottom subtle cinematic dark gradients for crisp text contrast
+      const topH = aspect === 'story' ? 235 : 165;
+      const topGrad = ctx.createLinearGradient(0, 0, 0, topH);
+      topGrad.addColorStop(0, 'rgba(10, 14, 22, 0.88)');
+      topGrad.addColorStop(0.6, 'rgba(10, 14, 22, 0.42)');
+      topGrad.addColorStop(1, 'rgba(10, 14, 22, 0)');
       ctx.fillStyle = topGrad;
-      ctx.fillRect(0, 0, canvasW, aspect === 'story' ? 250 : 170);
+      ctx.fillRect(0, 0, canvasW, topH);
 
-      const botH = aspect === 'story' ? 370 : 270;
+      const botH = aspect === 'story' ? 355 : 260;
       const botGrad = ctx.createLinearGradient(0, canvasH - botH, 0, canvasH);
-      botGrad.addColorStop(0, 'rgba(6, 10, 20, 0)');
-      botGrad.addColorStop(0.35, 'rgba(6, 10, 20, 0.72)');
-      botGrad.addColorStop(1, 'rgba(6, 10, 20, 0.96)');
+      botGrad.addColorStop(0, 'rgba(10, 14, 22, 0)');
+      botGrad.addColorStop(0.35, 'rgba(10, 14, 22, 0.65)');
+      botGrad.addColorStop(1, 'rgba(10, 14, 22, 0.94)');
       ctx.fillStyle = botGrad;
       ctx.fillRect(0, canvasH - botH, canvasW, botH);
 
-      // 4. Ghost preview of full route (faint glowing track ahead)
+      // 2. Faint ghost preview of full route
       ctx.save();
       ctx.beginPath();
       for (let i = 0; i < pts.length; i += 1) {
         if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
         else ctx.lineTo(pts[i].x, pts[i].y);
       }
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
       ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke();
       ctx.restore();
 
-      // 5. Animated neon route up to current progress p
+      // 3. Animated glowing neon route up to progress p
       const maxFloatIdx = Math.max(0, Math.min(pts.length - 1, p * (pts.length - 1)));
       const wholeIdx = Math.floor(maxFloatIdx);
       const frac = maxFloatIdx - wholeIdx;
@@ -472,10 +468,6 @@ export function GarminRouteReplayModal({
         pts[wholeIdx].distKm + (pts[nextIdx].distKm - pts[wholeIdx].distKm) * frac;
       const interpSec = pts[wholeIdx].t + (pts[nextIdx].t - pts[wholeIdx].t) * frac;
 
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
       const getPointColor = (pt: { hr?: number; spd?: number }) => {
         if (routeTheme === 'pace') {
           return valueToGradientColor(pt.spd, track.minSpd, track.maxSpd);
@@ -486,8 +478,11 @@ export function GarminRouteReplayModal({
         return themeSpec.color;
       };
 
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
       if (routeTheme === 'pace' || routeTheme === 'hr') {
-        // Segment-by-segment smooth gradient with neon glow
         for (let i = 0; i < wholeIdx; i += 1) {
           const segColor = getPointColor(pts[i + 1]);
           ctx.beginPath();
@@ -496,7 +491,7 @@ export function GarminRouteReplayModal({
           ctx.shadowColor = segColor;
           ctx.shadowBlur = 14;
           ctx.strokeStyle = segColor;
-          ctx.lineWidth = 6.8;
+          ctx.lineWidth = 7;
           ctx.stroke();
         }
         if (frac > 0.001) {
@@ -507,11 +502,10 @@ export function GarminRouteReplayModal({
           ctx.shadowColor = segColor;
           ctx.shadowBlur = 14;
           ctx.strokeStyle = segColor;
-          ctx.lineWidth = 6.8;
+          ctx.lineWidth = 7;
           ctx.stroke();
         }
       } else {
-        // Outer neon bloom + bright core
         const drawActivePath = () => {
           ctx.beginPath();
           ctx.moveTo(pts[0].x, pts[0].y);
@@ -536,7 +530,7 @@ export function GarminRouteReplayModal({
       }
       ctx.restore();
 
-      // 6. Start marker (green glow)
+      // 4. Start marker (green glow)
       ctx.save();
       ctx.beginPath();
       ctx.arc(pts[0].x, pts[0].y, 7.5, 0, Math.PI * 2);
@@ -549,15 +543,14 @@ export function GarminRouteReplayModal({
       ctx.stroke();
       ctx.restore();
 
-      // 7. Animated leading comet dot (or finish red marker at 100%)
+      // 5. Leading comet dot
       const headColor = p >= 0.995 ? '#F43F5E' : getPointColor(headPoint);
-
       ctx.save();
       const pulseR = 14 + Math.sin(p * Math.PI * 16) * 3;
       ctx.beginPath();
       ctx.arc(headX, headY, pulseR, 0, Math.PI * 2);
       ctx.fillStyle = headColor;
-      ctx.globalAlpha = 0.32;
+      ctx.globalAlpha = 0.34;
       ctx.fill();
 
       ctx.globalAlpha = 1;
@@ -572,19 +565,19 @@ export function GarminRouteReplayModal({
       ctx.stroke();
       ctx.restore();
 
-      // 8. Top Header Typography (Date + Sport + Title)
+      // 6. Top Header Typography
       const padX = 42;
       const topY = aspect === 'story' ? 68 : 42;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
       drawRoundedRect(ctx, padX, topY, 134, 34, 17);
       ctx.fill();
       ctx.fillStyle = '#38BDF8';
       ctx.font = '700 17px system-ui, -apple-system, "Noto Sans TC", sans-serif';
       ctx.fillText(`⌚ ${sportName}`, padX + 16, topY + 23);
 
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
       ctx.font = '600 18px system-ui, -apple-system, "Noto Sans TC", sans-serif';
       ctx.fillText(
         `${workoutDate}${metrics.startTime ? ` · ${metrics.startTime}` : ''}`,
@@ -598,19 +591,18 @@ export function GarminRouteReplayModal({
       ctx.fillText(displayTitle, padX, topY + 76);
       ctx.restore();
 
-      // 9. Bottom Frosted Night Stats Card + Mini Live Sparkline
+      // 7. Bottom Frosted Night Stats Card + Pace Sparkline
       const cardH = aspect === 'story' ? 248 : 194;
       const cardY = canvasH - cardH - (aspect === 'story' ? 48 : 28);
       const cardW = canvasW - padX * 2;
 
-      // Subtle Pace / HR Gradient Legend floating just above bottom card
       if (routeTheme === 'pace' || routeTheme === 'hr') {
         const legW = 216;
         const legH = 26;
         const legX = padX + cardW - legW;
         const legY = cardY - legH - 12;
         ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
         drawRoundedRect(ctx, legX, legY, legW, legH, 13);
         ctx.fill();
 
@@ -636,14 +628,13 @@ export function GarminRouteReplayModal({
       }
 
       ctx.save();
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
       ctx.lineWidth = 1.5;
       drawRoundedRect(ctx, padX, cardY, cardW, cardH, 24);
       ctx.fill();
       ctx.stroke();
 
-      // Big Hero Distance + Time row
       const innerX = padX + 26;
       const row1Y = cardY + 52;
       ctx.fillStyle = '#FFFFFF';
@@ -654,7 +645,6 @@ export function GarminRouteReplayModal({
       ctx.font = '700 20px system-ui, -apple-system, "Noto Sans TC", sans-serif';
       ctx.fillText('km', innerX + distWidth + 8, row1Y - 2);
 
-      // Right side: Time
       const rightX = padX + cardW - 26;
       ctx.textAlign = 'right';
       ctx.fillStyle = '#E2E8F0';
@@ -665,7 +655,6 @@ export function GarminRouteReplayModal({
       ctx.fillText('運動時間', rightX, row1Y + 18);
       ctx.textAlign = 'left';
 
-      // Row 2: Live Pace / HR / Cadence / Calories
       const row2Y = cardY + (aspect === 'story' ? 114 : 100);
       const livePace =
         p >= 0.995
@@ -707,14 +696,13 @@ export function GarminRouteReplayModal({
         ctx.fillText(col.unit, cx + vw + 3, row2Y + 25);
       });
 
-      // Row 3: Mini live Pace sparkline (higher = faster pace, matching the Pace Gradient palette)
+      // Bottom glowing Pace Curve
       if (aspect === 'story' || aspect === 'post') {
         const spX = innerX;
         const spW = cardW - 52;
         const spH = aspect === 'story' ? 56 : 36;
         const spY = cardY + cardH - spH - 22;
 
-        // Subtle container
         ctx.fillStyle = 'rgba(255,255,255,0.04)';
         drawRoundedRect(ctx, spX, spY, spW, spH, 10);
         ctx.fill();
@@ -735,7 +723,6 @@ export function GarminRouteReplayModal({
         }
 
         if (spCoords.length >= 2) {
-          // Vertical gradient matching the Pace Gradient (bottom=slow blue -> top=fast red/orange)
           const strokeGrad = ctx.createLinearGradient(0, spY + spH - padBottomSp, 0, spY + padTopSp);
           strokeGrad.addColorStop(0, '#38BDF8');
           strokeGrad.addColorStop(0.35, '#34D399');
@@ -743,7 +730,6 @@ export function GarminRouteReplayModal({
           strokeGrad.addColorStop(0.88, '#FB923C');
           strokeGrad.addColorStop(1, '#F43F5E');
 
-          // Soft area glow underneath
           const areaGrad = ctx.createLinearGradient(0, spY + padTopSp, 0, spY + spH);
           areaGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
           areaGrad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
@@ -759,7 +745,6 @@ export function GarminRouteReplayModal({
           ctx.fillStyle = areaGrad;
           ctx.fill();
 
-          // Glowing pace curve line
           ctx.beginPath();
           spCoords.forEach((pt, idx) => {
             if (idx === 0) ctx.moveTo(pt.x, pt.y);
@@ -774,7 +759,6 @@ export function GarminRouteReplayModal({
           ctx.stroke();
           ctx.shadowBlur = 0;
 
-          // Live moving dot at current tip
           const tip = spCoords[spCoords.length - 1];
           ctx.beginPath();
           ctx.arc(tip.x, tip.y, 3.6, 0, Math.PI * 2);
@@ -785,7 +769,6 @@ export function GarminRouteReplayModal({
           ctx.shadowBlur = 0;
         }
 
-        // Subtle label
         if (aspect === 'story') {
           ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
           ctx.font = '600 10.5px system-ui, -apple-system, "Noto Sans TC", sans-serif';
@@ -793,20 +776,25 @@ export function GarminRouteReplayModal({
         }
       }
 
-      // Subtle watermark
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
       ctx.font = '600 12px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText('生活管家 · Garmin 夜景路線', padX + cardW - 22, cardY + cardH - 8);
       ctx.restore();
     },
-    [mapPlan, track, routeTheme, canvasW, canvasH, aspect, sportName, workoutDate, metrics, title]
+    [track, projectPointsToCanvas, routeTheme, canvasW, canvasH, aspect, sportName, workoutDate, metrics, title]
   );
 
-  // Playback animation loop
+  // Playback loop on transparent overlay canvas
   useEffect(() => {
+    const drawCurrent = (p: number) => {
+      const c = overlayCanvasRef.current;
+      const ctx = c?.getContext('2d');
+      if (ctx) drawOverlay(ctx, p, true);
+    };
+
     if (!playing || recording) {
-      drawFrame(progressRef.current);
+      drawCurrent(progressRef.current);
       return;
     }
 
@@ -822,27 +810,29 @@ export function GarminRouteReplayModal({
         next = 1;
         progressRef.current = 1;
         setProgress(1);
-        drawFrame(1);
+        drawCurrent(1);
         setPlaying(false);
         return;
       }
 
       progressRef.current = next;
       setProgress(next);
-      drawFrame(next);
+      drawCurrent(next);
       rafId = requestAnimationFrame(step);
     };
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, recording, animDurationSec, drawFrame, tilesReady]);
+  }, [playing, recording, animDurationSec, drawOverlay, mapTick]);
 
-  // Redraw when static props or slider change while paused
+  // Redraw overlay whenever user pans/zooms map or scrubs progress while paused
   useEffect(() => {
     if (!playing && !recording) {
-      drawFrame(progress);
+      const c = overlayCanvasRef.current;
+      const ctx = c?.getContext('2d');
+      if (ctx) drawOverlay(ctx, progress, true);
     }
-  }, [progress, playing, recording, drawFrame, tilesReady]);
+  }, [progress, playing, recording, drawOverlay, mapTick]);
 
   function handleReplay() {
     progressRef.current = 0;
@@ -850,30 +840,51 @@ export function GarminRouteReplayModal({
     setPlaying(true);
   }
 
+  function captureMapBackdrop(): HTMLCanvasElement {
+    const out = document.createElement('canvas');
+    out.width = canvasW;
+    out.height = canvasH;
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#252C36';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      const map = mapInstanceRef.current;
+      if (map) {
+        try {
+          map.triggerRepaint();
+          const glCanvas = map.getCanvas();
+          ctx.drawImage(glCanvas, 0, 0, canvasW, canvasH);
+        } catch {
+          // keep slate background if WebGL canvas unavailable
+        }
+      }
+    }
+    return out;
+  }
+
   function handleDownloadPng() {
-    drawFrame(1);
     setProgress(1);
     setPlaying(false);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const backdrop = captureMapBackdrop();
+    const ctx = backdrop.getContext('2d');
+    if (!ctx) return;
+    drawOverlay(ctx, 1, false);
     try {
-      const dataUrl = canvas.toDataURL('image/png');
+      const dataUrl = backdrop.toDataURL('image/png');
       const a = document.createElement('a');
       const safeName = `${workoutDate}-${title}`.replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
       a.href = dataUrl;
       a.download = `${safeName}-night-route.png`;
       a.click();
-      setRecordMsg('已下載高畫質夜景路線圖（PNG）！');
+      setRecordMsg('已依目前縮放範圍下載高畫質夜景圖（PNG）！');
     } catch {
-      setRecordMsg('無法匯出圖片，請直接截圖或重新整理後再試');
+      setRecordMsg('匯出失敗，請改用「純淨播放」直接截圖');
     }
   }
 
   async function handleRecordVideo() {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
-      setRecordMsg('此瀏覽器不支援直接錄影，可點「純淨播放」後用手機內建螢幕錄影！');
+    if (typeof MediaRecorder === 'undefined') {
+      setRecordMsg('此瀏覽器不支援直接錄影，可點「純淨播放」用手機內建螢幕錄影！');
       return;
     }
 
@@ -888,10 +899,22 @@ export function GarminRouteReplayModal({
 
     setRecording(true);
     setPlaying(false);
-    setRecordMsg(`正在錄製 ${animDurationSec} 秒夜景動態影片，請稍候…`);
+    setRecordMsg(`正在依目前縮放範圍錄製 ${animDurationSec} 秒夜景動態影片…`);
 
     try {
-      const stream = canvas.captureStream(30);
+      // Snapshot the current zoomed/panned Strava Dark Vector Map once, then composite 30fps frames
+      const mapBackdrop = captureMapBackdrop();
+      const lockedProjected = projectPointsToCanvas();
+
+      const exportCanvas = document.createElement('canvas');
+      exportCanvas.width = canvasW;
+      exportCanvas.height = canvasH;
+      const exportCtx = exportCanvas.getContext('2d');
+      if (!exportCtx || typeof exportCanvas.captureStream !== 'function') {
+        throw new Error('瀏覽器不支援 Canvas 錄影');
+      }
+
+      const stream = exportCanvas.captureStream(30);
       const chunks: BlobPart[] = [];
       const recorder = new MediaRecorder(stream, {
         ...(mimeType ? { mimeType } : {}),
@@ -910,7 +933,6 @@ export function GarminRouteReplayModal({
 
       recorder.start();
 
-      // Drive smooth 30fps animation from 0 -> 1, plus 1.2s freeze on final frame
       const totalAnimMs = animDurationSec * 1000;
       const holdEndMs = 1200;
       const startMs = performance.now();
@@ -921,7 +943,15 @@ export function GarminRouteReplayModal({
           const p = Math.min(1, elapsed / totalAnimMs);
           progressRef.current = p;
           setProgress(p);
-          drawFrame(p);
+
+          // Composite backdrop + route + HUD onto export canvas
+          exportCtx.drawImage(mapBackdrop, 0, 0, canvasW, canvasH);
+          drawOverlay(exportCtx, p, false, lockedProjected);
+
+          // Also keep visible preview in sync
+          const prevCtx = overlayCanvasRef.current?.getContext('2d');
+          if (prevCtx) drawOverlay(prevCtx, p, true, lockedProjected);
+
           if (elapsed < totalAnimMs + holdEndMs) {
             requestAnimationFrame(tick);
           } else {
@@ -968,7 +998,7 @@ export function GarminRouteReplayModal({
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: cleanMode ? 0 : '12px 12px calc(14px + env(safe-area-inset-bottom, 0px))',
+        padding: cleanMode ? 0 : '10px 12px calc(14px + env(safe-area-inset-bottom, 0px))',
         overflowY: 'auto',
       }}
       onClick={() => {
@@ -984,7 +1014,7 @@ export function GarminRouteReplayModal({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            marginBottom: 10,
+            marginBottom: 8,
             color: '#F8FAFC',
           }}
         >
@@ -1013,32 +1043,165 @@ export function GarminRouteReplayModal({
         </div>
       )}
 
-      {/* Live Night Canvas Preview */}
+      {/* Live Interactive Vector Map + Transparent Glowing Route Canvas Frame */}
       <div
         style={{
-          width: '100%',
-          maxWidth: cleanMode ? 480 : 390,
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          flexShrink: 1,
-          minHeight: 0,
+          position: 'relative',
+          height: cleanMode ? '94dvh' : '54dvh',
+          maxWidth: cleanMode ? '100vw' : 'calc(100vw - 24px)',
+          aspectRatio: `${canvasW} / ${canvasH}`,
+          borderRadius: cleanMode ? 0 : 18,
+          overflow: 'hidden',
+          background: '#252C36',
+          boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
+          border: cleanMode ? 'none' : '1px solid rgba(148,163,184,0.25)',
+          flexShrink: 0,
+        }}
+        onClick={(e) => {
+          if (!cleanMode) e.stopPropagation();
         }}
       >
+        {/* Layer 1: Real visible interactive MapLibre vector map (drag & pinch-to-zoom!) */}
+        <div
+          ref={mapContainerRef}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            zIndex: 1,
+          }}
+        />
+
+        {/* Layer 2: Transparent glowing animated route + HUD overlay */}
         <canvas
-          ref={canvasRef}
+          ref={overlayCanvasRef}
           width={canvasW}
           height={canvasH}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: cleanMode ? '94dvh' : '54dvh',
-            borderRadius: cleanMode ? 0 : 18,
-            boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
-            border: cleanMode ? 'none' : '1px solid rgba(148,163,184,0.25)',
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            zIndex: 2,
+            pointerEvents: 'none',
+            display: 'block',
           }}
         />
+
+        {/* Floating Zoom In / Zoom Out / Recenter Controls (NOT included in exported video/PNG) */}
+        {!cleanMode && !recording && (
+          <div
+            style={{
+              position: 'absolute',
+              right: 10,
+              top: '34%',
+              zIndex: 4,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomIn({ duration: 220 })}
+              aria-label="放大地圖"
+              title="放大擷取範圍"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(15, 23, 42, 0.78)',
+                color: '#F8FAFC',
+                display: 'grid',
+                placeItems: 'center',
+                backdropFilter: 'blur(6px)',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomOut({ duration: 220 })}
+              aria-label="縮小地圖"
+              title="縮小擷取範圍"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(15, 23, 42, 0.78)',
+                color: '#F8FAFC',
+                display: 'grid',
+                placeItems: 'center',
+                backdropFilter: 'blur(6px)',
+                cursor: 'pointer',
+              }}
+            >
+              <Minus size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => fitRouteInView(true)}
+              aria-label="重置置中"
+              title="自動置中路線"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: 'rgba(15, 23, 42, 0.78)',
+                color: '#38BDF8',
+                display: 'grid',
+                placeItems: 'center',
+                backdropFilter: 'blur(6px)',
+                cursor: 'pointer',
+              }}
+            >
+              <Crosshair size={15} />
+            </button>
+          </div>
+        )}
+
+        {/* Loading or Error badge */}
+        {!mapReady && !mapError && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              right: 10,
+              zIndex: 4,
+              padding: '3px 9px',
+              borderRadius: 999,
+              background: 'rgba(15,23,42,0.8)',
+              color: '#94A3B8',
+              fontSize: 10.5,
+              pointerEvents: 'none',
+            }}
+          >
+            載入夜景街道中…
+          </div>
+        )}
+        {mapError && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 10,
+              left: 10,
+              right: 10,
+              zIndex: 5,
+              padding: '6px 10px',
+              borderRadius: 10,
+              background: 'rgba(127, 29, 29, 0.9)',
+              color: '#FECACA',
+              fontSize: 11,
+            }}
+          >
+            {mapError}
+          </div>
+        )}
       </div>
 
       {cleanMode && (
@@ -1063,28 +1226,29 @@ export function GarminRouteReplayModal({
           style={{
             width: '100%',
             maxWidth: 460,
-            marginTop: 12,
+            marginTop: 10,
             background: 'rgba(15, 23, 42, 0.9)',
             border: '1px solid rgba(148, 163, 184, 0.22)',
             borderRadius: 18,
             padding: 12,
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
+            gap: 9,
             color: '#E2E8F0',
           }}
         >
+          <div style={{ fontSize: 11, color: '#94A3B8', textAlign: 'center' }}>
+            👆 可直接在地圖上<strong style={{ color: '#E2E8F0' }}>拖曳移動、雙指縮放</strong>，或按右側 ＋ / － / ⌖ 調整 PO 文擷取範圍
+          </div>
+
           {/* Scrubber + Play/Replay */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"
               disabled={recording}
               onClick={() => {
-                if (progress >= 0.995) {
-                  handleReplay();
-                } else {
-                  setPlaying((p) => !p);
-                }
+                if (progress >= 0.995) handleReplay();
+                else setPlaying((p) => !p);
               }}
               style={{
                 width: 34,
