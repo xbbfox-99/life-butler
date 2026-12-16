@@ -681,19 +681,68 @@ export async function askButlerAI(
   }
 
   const today = formatDateLocal(new Date());
+  const fuelSummary = computeFuelAnalytics(data.dailyLogs);
+  const shiftTypesMap = new Map((data.shiftSchedule?.shiftTypes || []).map((t) => [t.id, t]));
+  const recentMonthPrefix = today.slice(0, 7);
+  const nextMonthDate = new Date();
+  nextMonthDate.setMonth(nextMonthDate.getMonth() + 1);
+  const nextMonthPrefix = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const shiftEntries = Object.entries(data.shiftSchedule?.assignments || {})
+    .filter(([d]) => d.startsWith(recentMonthPrefix) || d.startsWith(nextMonthPrefix))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, sid]) => {
+      const st = shiftTypesMap.get(sid);
+      return { date, shift: st?.name || sid, label: st?.label || '', isOff: Boolean(st?.isOff) };
+    });
+
+  const compactFitnessLogs = [...data.fitnessLogs]
+    .sort((a, b) => b.workoutDate.localeCompare(a.workoutDate))
+    .slice(0, 45)
+    .map((f) => {
+      if (!f.garminMetrics) return f;
+      const { series: _omitSeries, ...summaryMetrics } = f.garminMetrics;
+      return { ...f, garminMetrics: summaryMetrics };
+    });
+
+  const compactDailyLogs = [...data.dailyLogs]
+    .sort((a, b) => b.logDate.localeCompare(a.logDate))
+    .slice(0, 80);
+
+  const compactCalendar = [...data.calendarEvents]
+    .sort((a, b) => b.eventDate.localeCompare(a.eventDate))
+    .slice(0, 40);
+
   const contextPayload = {
     today,
-    calendarEvents: data.calendarEvents.slice(0, 25),
-    dailyLogs: data.dailyLogs.slice(0, 40),
-    fitnessLogs: data.fitnessLogs.slice(0, 25),
+    calendarEvents: compactCalendar,
+    shiftSchedule: shiftEntries,
+    dailyLogs: compactDailyLogs,
+    fuelAnalytics: Object.fromEntries(
+      fuelSummary.vehiclesWithData.map((v) => {
+        const s = fuelSummary.byVehicle[v];
+        return [
+          v,
+          {
+            recordCount: s.records.length,
+            latestMileage: s.latestMileage,
+            latestKmPerLiter: s.latestKmPerLiter,
+            avgKmPerLiter: s.avgKmPerLiter,
+            avgCostPerKm: s.avgCostPerKm,
+            totalDistanceKm: s.totalDistanceKm,
+          },
+        ];
+      })
+    ),
+    fitnessLogs: compactFitnessLogs,
   };
 
-  const systemPrompt = `你是一位親切、精準的「個人生活管家（LifeButler）」，使用繁體中文回答。
+  const systemPrompt = `你是一位親切、專業且擅長數據分析的「個人生活管家（LifeButler）」，使用繁體中文（台灣用語）回答。
 今天日期是 ${today}。
-請嚴格根據以下使用者的個人資料（行事曆、日常記錄、健身記錄）來回答問題：
-1. 清楚指出具體日期，並計算「距離今天幾天前／幾天後」。
-2. 若有多筆相關紀錄（例如前輪與後輪不同時間更換），請優先回答最近一次，再簡短補充較早紀錄。
-3. 回答要簡潔條理、像真實貼心管家一樣自然，不要捏造資料中不存在的紀錄。
+你可以讀取使用者的完整個人資料：行事曆、循環班表、日常與花費保養記錄、汽機車油耗統計、重訓動作重量紀錄、以及 Garmin 有氧運動表現（配速、心率、步頻、距離、訓練負荷、VO2Max 等）。
+請嚴格根據以下 JSON 資料回答與分析：
+1. 查詢紀錄時，清楚指出具體日期與「距離今天幾天前／幾天後」。
+2. 當使用者要求「分析、統計、趨勢、建議」時，主動整理關鍵數字、變化趨勢、亮點與具體可執行的改善建議（例如結合班表休假日建議訓練安排、分析配速與重訓進步幅度、檢查保養與油耗變化）。
+3. 回答條理分明、簡潔好讀，絕對不要捏造資料中不存在的紀錄。
 
 使用者資料 JSON：
 ${JSON.stringify(contextPayload)}`;
@@ -714,8 +763,8 @@ ${JSON.stringify(contextPayload)}`;
               },
             ],
             generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 600,
+              temperature: 0.3,
+              maxOutputTokens: 2048,
             },
           }),
         }
