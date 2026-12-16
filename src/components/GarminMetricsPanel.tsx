@@ -648,16 +648,46 @@ export function GarminMetricsPanel({
 
       {/* GPS Route Map (outdoor GPS workouts) */}
       {metrics.series && metrics.series.length >= 2 && (
-        <GarminRouteMap
-          title={title}
-          workoutDate={workoutDate}
-          sportName={sportName || '有氧運動'}
-          durationMin={durationMin}
-          metrics={metrics}
-          startTime={metrics.startTime}
-          series={metrics.series}
-          activeTimeSec={scrubTimeSec}
-        />
+        metrics.series.some((p) => typeof p.lat === 'number' && typeof p.lng === 'number') ? (
+          <GarminRouteMap
+            title={title}
+            workoutDate={workoutDate}
+            sportName={sportName || '有氧運動'}
+            durationMin={durationMin}
+            metrics={metrics}
+            startTime={metrics.startTime}
+            series={metrics.series}
+            activeTimeSec={scrubTimeSec}
+          />
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '8px 10px',
+              borderRadius: 11,
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              fontSize: 11.5,
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <span>📍 此筆紀錄無 GPS 路線（室內運動或尚未抓到定位）</span>
+            {canLoadSeries && onLoadSeries && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '3px 8px', fontSize: 11, minHeight: 24, flexShrink: 0 }}
+                disabled={loadingSeries}
+                onClick={onLoadSeries}
+              >
+                <RefreshCw size={11} /> 重抓軌跡
+              </button>
+            )}
+          </div>
+        )
       )}
 
       {/* Interactive HR / Cadence / Pace / Elevation Charts */}

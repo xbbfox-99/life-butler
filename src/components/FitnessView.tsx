@@ -1233,7 +1233,9 @@ export function FitnessView({
               {filteredCardioLogs.map((log) => {
                 const meta = getCardioMeta(log);
                 const isGarmin = log.id.startsWith('garmin-');
-                const gm = log.garminMetrics;
+                const gm =
+                  log.garminMetrics ||
+                  (isGarmin ? { activityId: log.id.slice('garmin-'.length) } : undefined);
                 const hasMetrics = Boolean(gm);
                 const isExpanded =
                   hasMetrics && (Boolean(expandedLogIds[log.id]) || highlightId === log.id);

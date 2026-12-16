@@ -218,22 +218,64 @@ export function GarminRouteMap({
           </div>
         </div>
 
-        <div style={{ position: 'relative', background: nightMap ? '#090D16' : '#E9EEF5' }}>
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            aspectRatio: `${VIEW_W} / ${VIEW_H}`,
+            overflow: 'hidden',
+            background: nightMap ? '#090D16' : '#E9EEF5',
+          }}
+        >
+          {/* Street map tiles as standard HTML <img> for reliable mobile Chrome/PWA rendering */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+            }}
+          >
+            {mapLayout.tiles.map((tile) => (
+              <img
+                key={tile.key}
+                src={tile.url}
+                alt=""
+                referrerPolicy="no-referrer"
+                loading="eager"
+                style={{
+                  position: 'absolute',
+                  left: `${(tile.x / VIEW_W) * 100}%`,
+                  top: `${(tile.y / VIEW_H) * 100}%`,
+                  width: `${(TILE_SIZE / VIEW_W) * 100}%`,
+                  height: `${(TILE_SIZE / VIEW_H) * 100}%`,
+                  display: 'block',
+                }}
+              />
+            ))}
+            {nightMap && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'rgba(10, 18, 36, 0.22)',
+                }}
+              />
+            )}
+          </div>
+
           <svg
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            style={{ width: '100%', height: 'auto', display: 'block' }}
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              width: '100%',
+              height: '100%',
+              display: 'block',
+            }}
             role="img"
             aria-label="GPS 跑步路線圖"
           >
             <defs>
-              <pattern id="map-grid" width="28" height="28" patternUnits="userSpaceOnUse">
-                <path
-                  d="M 28 0 L 0 0 0 28"
-                  fill="none"
-                  stroke={nightMap ? 'rgba(148,163,184,0.1)' : 'rgba(100,116,139,0.14)'}
-                  strokeWidth="1"
-                />
-              </pattern>
               <filter id="neon-glow" x="-20%" y="-20%" width="140%" height="140%">
                 <feGaussianBlur stdDeviation="3.2" result="blur" />
                 <feMerge>
@@ -242,25 +284,6 @@ export function GarminRouteMap({
                 </feMerge>
               </filter>
             </defs>
-            <rect width={VIEW_W} height={VIEW_H} fill="url(#map-grid)" />
-
-            {/* Street map tiles */}
-            {mapLayout.tiles.map((tile) => (
-              <image
-                key={tile.key}
-                href={tile.url}
-                x={tile.x}
-                y={tile.y}
-                width={TILE_SIZE}
-                height={TILE_SIZE}
-                preserveAspectRatio="none"
-              />
-            ))}
-
-            {/* Night blue cinematic tint */}
-            {nightMap && (
-              <rect width={VIEW_W} height={VIEW_H} fill="rgba(10, 18, 36, 0.2)" />
-            )}
 
             {/* Route glow / halo + main stroke */}
             {nightMap ? (
