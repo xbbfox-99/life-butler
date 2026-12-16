@@ -14,6 +14,7 @@ import {
   Watch,
   X,
 } from 'lucide-react';
+import { testGeminiApiKey } from '../lib/aiSearch';
 import type { CloudUserInfo } from '../lib/firebaseSync';
 import { testGarminWorkerConnection, type GarminHealthResult } from '../lib/garminSync';
 import { exportButlerJson, parseImportedJson } from '../lib/storage';
@@ -82,10 +83,25 @@ export function SettingsSheet({
   const [syncBusy, setSyncBusy] = useState(false);
   const [garminTestBusy, setGarminTestBusy] = useState(false);
   const [garminTestResult, setGarminTestResult] = useState<GarminHealthResult | null>(null);
+  const [geminiTestBusy, setGeminiTestBusy] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState<{ ok: boolean; message: string } | null>(
+    null
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   function updateField<K extends keyof AppSettings>(key: K, val: AppSettings[K]) {
     onUpdateSettings({ ...settings, [key]: val });
+  }
+
+  async function handleTestGemini() {
+    setGeminiTestBusy(true);
+    setGeminiTestResult(null);
+    try {
+      const res = await testGeminiApiKey(settings.geminiApiKey || '');
+      setGeminiTestResult(res);
+    } finally {
+      setGeminiTestBusy(false);
+    }
   }
 
   async function handleTestGarmin() {
@@ -493,7 +509,7 @@ export function SettingsSheet({
           </div>
 
           {settings.aiProvider === 'gemini' && (
-            <div className="field">
+            <div className="field" style={{ gap: 8 }}>
               <label htmlFor="gemini-key">
                 Gemini API Key（{cloudUser ? '自動跟隨你的 Google 帳號同步' : '僅存於本機'}）
               </label>
@@ -503,8 +519,35 @@ export function SettingsSheet({
                 className="input"
                 placeholder="AIza..."
                 value={settings.geminiApiKey}
-                onChange={(e) => updateField('geminiApiKey', e.target.value)}
+                onChange={(e) => {
+                  setGeminiTestResult(null);
+                  updateField('geminiApiKey', e.target.value);
+                }}
               />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleTestGemini()}
+                  disabled={geminiTestBusy || !settings.geminiApiKey.trim()}
+                >
+                  {geminiTestBusy ? '測試連線中…' : '測試 AI 連線'}
+                </button>
+                {geminiTestResult && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 12,
+                      color: geminiTestResult.ok ? '#16A34A' : '#DC2626',
+                    }}
+                  >
+                    {geminiTestResult.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+                    {geminiTestResult.message}
+                  </span>
+                )}
+              </div>
             </div>
           )}
 

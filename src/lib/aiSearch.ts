@@ -750,57 +750,97 @@ ${JSON.stringify(contextPayload)}`;
   try {
     if (wantsGemini) {
       const apiKey = settings.geminiApiKey.trim();
-      const geminiModels = [
-        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+      const geminiModels: { id: string; label: string; thinkingLevel?: 'LOW' }[] = [
+        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', thinkingLevel: 'LOW' },
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', thinkingLevel: 'LOW' },
         { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
       ];
-      let lastStatus = '';
+      let lastError = '';
       for (const m of geminiModels) {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${m.id}:generateContent?key=${encodeURIComponent(apiKey)}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: `${systemPrompt}\n\n使用者問題：${query}` }],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.3,
-                maxOutputTokens: 2048,
-              },
-            }),
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 18000);
+        try {
+          const generationConfig: Record<string, unknown> = {
+            maxOutputTokens: 8192,
+          };
+          if (m.thinkingLevel) {
+            generationConfig.thinkingConfig = { thinkingLevel: m.thinkingLevel };
           }
-        );
 
-        if (resp.ok) {
-          const json = await resp.json();
-          const parts: { text?: string; thought?: boolean }[] =
-            json?.candidates?.[0]?.content?.parts || [];
-          const text = parts
-            .filter((p) => !p.thought && typeof p.text === 'string')
-            .map((p) => p.text)
-            .join('\n')
-            .trim();
-          if (text) {
-            return {
-              answer: text,
-              sources: retrieved,
-              providerLabel: m.label,
-            };
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${m.id}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{ text: `${systemPrompt}\n\n使用者問題：${query}` }],
+                  },
+                ],
+                generationConfig,
+              }),
+            }
+          );
+
+          if (resp.ok) {
+            const json = await resp.json();
+            const parts: { text?: string; thought?: boolean }[] =
+              json?.candidates?.[0]?.content?.parts || [];
+            const text = parts
+              .filter((p) => !p.thought && typeof p.text === 'string')
+              .map((p) => p.text)
+              .join('\n')
+              .trim();
+            if (text) {
+              return {
+                answer: text,
+                sources: retrieved,
+                providerLabel: m.label,
+              };
+            }
+            lastError = `${m.id} 回傳空內容`;
+            continue;
           }
-        }
-        lastStatus = `${m.id} HTTP ${resp.status}`;
-        // Don't retry other models if API key itself is invalid (401/403)
-        if (resp.status === 401 || resp.status === 403) {
-          throw new Error(`API Key 無效或權限不足（HTTP ${resp.status}）`);
+
+          let detail = `HTTP ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson?.error?.message) {
+              detail = `HTTP ${resp.status}: ${errJson.error.message}`;
+            }
+          } catch {
+            // ignore non-json error body
+          }
+          lastError = `${m.id} (${detail})`;
+
+          // Stop immediately if API key itself is invalid or blocked
+          if (
+            resp.status === 401 ||
+            resp.status === 403 ||
+            detail.toLowerCase().includes('api key')
+          ) {
+            throw new Error(`API Key 無效或未啟用 Gemini API（${detail}）`);
+          }
+        } catch (innerErr) {
+          if (innerErr instanceof Error && innerErr.name === 'AbortError') {
+            lastError = `${m.id} 回應逾時（>18秒）`;
+            continue;
+          }
+          if (
+            innerErr instanceof Error &&
+            innerErr.message.includes('API Key 無效')
+          ) {
+            throw innerErr;
+          }
+          lastError = innerErr instanceof Error ? innerErr.message : String(innerErr);
+        } finally {
+          window.clearTimeout(timer);
         }
       }
-      throw new Error(`Gemini 呼叫失敗（${lastStatus}）`);
+      throw new Error(`Gemini 呼叫失敗：${lastError}`);
     }
 
     if (wantsOpenAI) {
@@ -842,6 +882,62 @@ ${JSON.stringify(contextPayload)}`;
   }
 
   return { ...localResult, providerLabel: '內建智慧引擎' };
+}
+
+export async function testGeminiApiKey(
+  rawApiKey: string
+): Promise<{ ok: boolean; message: string }> {
+  const apiKey = rawApiKey.trim();
+  if (!apiKey) {
+    return { ok: false, message: '請先貼上 Gemini API Key（AIza...）' };
+  }
+  const models: { id: string; label: string; thinkingLevel?: 'LOW' }[] = [
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', thinkingLevel: 'LOW' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', thinkingLevel: 'LOW' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  ];
+  let lastMsg = '';
+  for (const m of models) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12000);
+    try {
+      const generationConfig: Record<string, unknown> = { maxOutputTokens: 256 };
+      if (m.thinkingLevel) {
+        generationConfig.thinkingConfig = { thinkingLevel: m.thinkingLevel };
+      }
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${m.id}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: '回覆「OK」即可' }] }],
+            generationConfig,
+          }),
+        }
+      );
+      if (resp.ok) {
+        return { ok: true, message: `連線成功！已啟用 ${m.label}` };
+      }
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson?.error?.message) detail = errJson.error.message;
+      } catch {
+        // ignore
+      }
+      lastMsg = `${m.id}：${detail}`;
+      if (resp.status === 401 || resp.status === 403 || detail.toLowerCase().includes('api key')) {
+        return { ok: false, message: `金鑰無效（${detail}），請確認是否從 Google AI Studio 複製最新金鑰` };
+      }
+    } catch (e) {
+      lastMsg = e instanceof Error && e.name === 'AbortError' ? `${m.id} 逾時` : String(e);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return { ok: false, message: `連線失敗（${lastMsg}）` };
 }
 
 export interface ParsedLineItem {
