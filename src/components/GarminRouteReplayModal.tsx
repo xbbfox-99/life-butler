@@ -133,7 +133,7 @@ export function GarminRouteReplayModal({
 }: GarminRouteReplayModalProps) {
   const [aspect, setAspect] = useState<AspectPreset>('story');
   const [routeTheme, setRouteTheme] = useState<RouteTheme>('pace');
-  const [animDurationSec, setAnimDurationSec] = useState<number>(6);
+  const [animDurationSec, setAnimDurationSec] = useState<number>(8);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [playing, setPlaying] = useState<boolean>(true);
   const [progress, setProgress] = useState<number>(0);
@@ -1010,7 +1010,7 @@ export function GarminRouteReplayModal({
         <div
           style={{
             width: '100%',
-            maxWidth: 460,
+            maxWidth: 440,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -1018,9 +1018,14 @@ export function GarminRouteReplayModal({
             color: '#F8FAFC',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 15 }}>
-            <Sparkles size={16} style={{ color: '#38BDF8' }} />
-            動態夜景路線 PO 文模式
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 15 }}>
+              <Sparkles size={15} style={{ color: '#38BDF8' }} />
+              動態夜景 PO 文
+            </div>
+            <span style={{ fontSize: 11, color: '#64748B', paddingLeft: 21 }}>
+              雙指縮放 · 拖曳調整擷取範圍
+            </span>
           </div>
           <button
             type="button"
@@ -1030,8 +1035,8 @@ export function GarminRouteReplayModal({
               width: 34,
               height: 34,
               borderRadius: '50%',
-              border: '1px solid rgba(255,255,255,0.2)',
-              background: 'rgba(255,255,255,0.1)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              background: 'rgba(255,255,255,0.08)',
               color: '#FFFFFF',
               display: 'grid',
               placeItems: 'center',
@@ -1047,14 +1052,14 @@ export function GarminRouteReplayModal({
       <div
         style={{
           position: 'relative',
-          height: cleanMode ? '94dvh' : '54dvh',
+          height: cleanMode ? '94dvh' : '60dvh',
           maxWidth: cleanMode ? '100vw' : 'calc(100vw - 24px)',
           aspectRatio: `${canvasW} / ${canvasH}`,
           borderRadius: cleanMode ? 0 : 18,
           overflow: 'hidden',
           background: '#252C36',
           boxShadow: '0 20px 50px rgba(0,0,0,0.65)',
-          border: cleanMode ? 'none' : '1px solid rgba(148,163,184,0.25)',
+          border: cleanMode ? 'none' : '1px solid rgba(148,163,184,0.22)',
           flexShrink: 0,
         }}
         onClick={(e) => {
@@ -1111,8 +1116,8 @@ export function GarminRouteReplayModal({
                 width: 34,
                 height: 34,
                 borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.22)',
-                background: 'rgba(15, 23, 42, 0.78)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                background: 'rgba(15, 23, 42, 0.76)',
                 color: '#F8FAFC',
                 display: 'grid',
                 placeItems: 'center',
@@ -1131,8 +1136,8 @@ export function GarminRouteReplayModal({
                 width: 34,
                 height: 34,
                 borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.22)',
-                background: 'rgba(15, 23, 42, 0.78)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                background: 'rgba(15, 23, 42, 0.76)',
                 color: '#F8FAFC',
                 display: 'grid',
                 placeItems: 'center',
@@ -1151,8 +1156,8 @@ export function GarminRouteReplayModal({
                 width: 34,
                 height: 34,
                 borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.22)',
-                background: 'rgba(15, 23, 42, 0.78)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                background: 'rgba(15, 23, 42, 0.76)',
                 color: '#38BDF8',
                 display: 'grid',
                 placeItems: 'center',
@@ -1220,28 +1225,24 @@ export function GarminRouteReplayModal({
         </div>
       )}
 
-      {/* Controls */}
+      {/* Clean Organized 4-Row Controls */}
       {!cleanMode && (
         <div
           style={{
             width: '100%',
-            maxWidth: 460,
+            maxWidth: 440,
             marginTop: 10,
-            background: 'rgba(15, 23, 42, 0.9)',
-            border: '1px solid rgba(148, 163, 184, 0.22)',
+            background: 'rgba(15, 23, 42, 0.92)',
+            border: '1px solid rgba(148, 163, 184, 0.18)',
             borderRadius: 18,
-            padding: 12,
+            padding: '12px 12px 11px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 9,
+            gap: 10,
             color: '#E2E8F0',
           }}
         >
-          <div style={{ fontSize: 11, color: '#94A3B8', textAlign: 'center' }}>
-            👆 可直接在地圖上<strong style={{ color: '#E2E8F0' }}>拖曳移動、雙指縮放</strong>，或按右側 ＋ / － / ⌖ 調整 PO 文擷取範圍
-          </div>
-
-          {/* Scrubber + Play/Replay */}
+          {/* Row 1: Playback Scrubber */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"
@@ -1251,8 +1252,8 @@ export function GarminRouteReplayModal({
                 else setPlaying((p) => !p);
               }}
               style={{
-                width: 34,
-                height: 34,
+                width: 32,
+                height: 32,
                 borderRadius: 10,
                 border: 'none',
                 background: '#38BDF8',
@@ -1264,19 +1265,19 @@ export function GarminRouteReplayModal({
               }}
               aria-label={playing ? '暫停' : '播放'}
             >
-              {playing ? <Pause size={16} /> : <Play size={16} />}
+              {playing ? <Pause size={15} /> : <Play size={15} />}
             </button>
             <button
               type="button"
               disabled={recording}
               onClick={handleReplay}
               style={{
-                width: 34,
-                height: 34,
+                width: 32,
+                height: 32,
                 borderRadius: 10,
-                border: '1px solid rgba(255,255,255,0.16)',
-                background: 'rgba(255,255,255,0.08)',
-                color: '#E2E8F0',
+                border: '1px solid rgba(255,255,255,0.12)',
+                background: 'rgba(255,255,255,0.06)',
+                color: '#CBD5E1',
                 display: 'grid',
                 placeItems: 'center',
                 cursor: 'pointer',
@@ -1285,7 +1286,7 @@ export function GarminRouteReplayModal({
               aria-label="重播"
               title="重播"
             >
-              <RotateCcw size={15} />
+              <RotateCcw size={14} />
             </button>
             <input
               type="range"
@@ -1302,139 +1303,243 @@ export function GarminRouteReplayModal({
               style={{ flex: 1, accentColor: '#38BDF8' }}
               aria-label="動畫進度"
             />
-            <span style={{ fontSize: 11.5, color: '#94A3B8', minWidth: 36, textAlign: 'right' }}>
+            <span
+              style={{
+                fontSize: 11,
+                fontVariantNumeric: 'tabular-nums',
+                color: '#94A3B8',
+                minWidth: 34,
+                textAlign: 'right',
+              }}
+            >
               {Math.round(progress * 100)}%
             </span>
           </div>
 
-          {/* Aspect + Duration + Labels */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-            {(Object.keys(ASPECT_CONFIG) as AspectPreset[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                disabled={recording}
-                onClick={() => setAspect(k)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border:
-                    aspect === k
-                      ? '1.5px solid #38BDF8'
-                      : '1px solid rgba(148,163,184,0.28)',
-                  background: aspect === k ? 'rgba(56,189,248,0.18)' : 'transparent',
-                  color: aspect === k ? '#38BDF8' : '#CBD5E1',
-                }}
-              >
-                {ASPECT_CONFIG[k].label}
-              </button>
-            ))}
+          {/* Row 2: Aspect + Duration + Labels Toggle (single neat aligned bar) */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
+            {/* Segmented Aspect Ratio */}
+            <div
+              style={{
+                display: 'inline-flex',
+                padding: 2,
+                borderRadius: 10,
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid rgba(148,163,184,0.14)',
+              }}
+            >
+              {(Object.keys(ASPECT_CONFIG) as AspectPreset[]).map((k) => {
+                const shortLabel = k === 'story' ? '9:16' : k === 'post' ? '4:5' : '1:1';
+                const active = aspect === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    disabled={recording}
+                    onClick={() => setAspect(k)}
+                    title={ASPECT_CONFIG[k].label}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: 8,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: active ? 'rgba(56,189,248,0.22)' : 'transparent',
+                      color: active ? '#7DD3FC' : '#94A3B8',
+                    }}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              })}
+            </div>
 
-            {[5, 8, 12].map((sec) => (
-              <button
-                key={sec}
-                type="button"
-                disabled={recording}
-                onClick={() => {
-                  setAnimDurationSec(sec);
-                  handleReplay();
-                }}
-                style={{
-                  padding: '4px 9px',
-                  borderRadius: 999,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border:
-                    animDurationSec === sec
-                      ? '1.5px solid #A78BFA'
-                      : '1px solid rgba(148,163,184,0.28)',
-                  background: animDurationSec === sec ? 'rgba(167,139,250,0.18)' : 'transparent',
-                  color: animDurationSec === sec ? '#C4B5FD' : '#CBD5E1',
-                }}
-              >
-                {sec}秒
-              </button>
-            ))}
+            {/* Segmented Duration */}
+            <div
+              style={{
+                display: 'inline-flex',
+                padding: 2,
+                borderRadius: 10,
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid rgba(148,163,184,0.14)',
+              }}
+            >
+              {[5, 8, 12].map((sec) => {
+                const active = animDurationSec === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={recording}
+                    onClick={() => {
+                      setAnimDurationSec(sec);
+                      handleReplay();
+                    }}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 8,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: active ? 'rgba(167,139,250,0.24)' : 'transparent',
+                      color: active ? '#DDD6FE' : '#94A3B8',
+                    }}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+            </div>
 
+            {/* Crisp Street Labels Toggle */}
             <button
               type="button"
               disabled={recording}
               onClick={() => setShowLabels((v) => !v)}
               style={{
-                padding: '4px 9px',
-                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 9px',
+                borderRadius: 10,
                 fontSize: 11.5,
-                fontWeight: 600,
+                fontWeight: 700,
                 cursor: 'pointer',
                 border: showLabels
-                  ? '1.5px solid #34D399'
-                  : '1px solid rgba(148,163,184,0.28)',
-                background: showLabels ? 'rgba(52,211,153,0.16)' : 'transparent',
+                  ? '1px solid rgba(52,211,153,0.45)'
+                  : '1px solid rgba(148,163,184,0.2)',
+                background: showLabels ? 'rgba(52,211,153,0.16)' : 'rgba(255,255,255,0.04)',
                 color: showLabels ? '#6EE7B7' : '#94A3B8',
+                whiteSpace: 'nowrap',
               }}
             >
-              {showLabels ? '顯示路名' : '純淨無字'}
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: showLabels ? '#34D399' : '#64748B',
+                }}
+              />
+              路名
             </button>
           </div>
 
-          {/* Route Color Themes */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {ROUTE_THEMES.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                disabled={recording}
-                onClick={() => setRouteTheme(t.id)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '4px 9px',
-                  borderRadius: 999,
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border:
-                    routeTheme === t.id
-                      ? `1.5px solid ${t.color}`
-                      : '1px solid rgba(148,163,184,0.25)',
-                  background: routeTheme === t.id ? `${t.color}22` : 'transparent',
-                  color: routeTheme === t.id ? '#FFFFFF' : '#CBD5E1',
-                }}
-              >
-                <span
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    background:
-                      t.id === 'pace' || t.id === 'hr'
-                        ? 'linear-gradient(90deg, #38BDF8, #34D399, #FACC15, #FB923C, #F43F5E)'
-                        : t.color,
-                  }}
-                />
-                {t.label}
-              </button>
-            ))}
+          {/* Row 3: Route Color Palette (2 gradient pills + 4 neon swatches on ONE crisp row) */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '6px 9px',
+              borderRadius: 12,
+              background: 'rgba(255,255,255,0.04)',
+              border: '1px solid rgba(148,163,184,0.12)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {ROUTE_THEMES.filter((t) => t.id === 'pace' || t.id === 'hr').map((t) => {
+                const active = routeTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={recording}
+                    onClick={() => setRouteTheme(t.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: active
+                        ? '1.5px solid #38BDF8'
+                        : '1px solid rgba(148,163,184,0.2)',
+                      background: active ? 'rgba(56,189,248,0.18)' : 'transparent',
+                      color: active ? '#FFFFFF' : '#94A3B8',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: '50%',
+                        background:
+                          'linear-gradient(135deg, #38BDF8, #34D399, #FACC15, #F43F5E)',
+                      }}
+                    />
+                    {t.id === 'pace' ? '配速' : '心率'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                width: 1,
+                height: 18,
+                background: 'rgba(148,163,184,0.2)',
+                flexShrink: 0,
+              }}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              {ROUTE_THEMES.filter((t) => t.id !== 'pace' && t.id !== 'hr').map((t) => {
+                const active = routeTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={recording}
+                    onClick={() => setRouteTheme(t.id)}
+                    title={t.label}
+                    aria-label={t.label}
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: '50%',
+                      padding: 0,
+                      border: active ? '2.5px solid #FFFFFF' : '1.5px solid rgba(255,255,255,0.22)',
+                      background: t.color,
+                      boxShadow: active ? `0 0 10px ${t.glow}` : 'none',
+                      transform: active ? 'scale(1.12)' : 'scale(1)',
+                      transition: 'transform 0.15s ease',
+                      cursor: 'pointer',
+                    }}
+                  />
+                );
+              })}
+            </div>
           </div>
 
           {recordMsg && (
-            <div style={{ fontSize: 12, color: '#7DD3FC', lineHeight: 1.4 }}>{recordMsg}</div>
+            <div style={{ fontSize: 11.5, color: '#7DD3FC', textAlign: 'center', lineHeight: 1.35 }}>
+              {recordMsg}
+            </div>
           )}
 
-          {/* Export / Share Buttons */}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {/* Row 4: Primary Export Actions */}
+          <div style={{ display: 'flex', gap: 7 }}>
             <button
               type="button"
               disabled={recording}
               onClick={() => void handleRecordVideo()}
               style={{
                 flex: 1,
-                minWidth: 130,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1464,15 +1569,16 @@ export function GarminRouteReplayModal({
                 gap: 5,
                 padding: '9px 12px',
                 borderRadius: 12,
-                border: '1px solid rgba(148,163,184,0.32)',
-                background: 'rgba(255,255,255,0.08)',
+                border: '1px solid rgba(148,163,184,0.24)',
+                background: 'rgba(255,255,255,0.07)',
                 color: '#F8FAFC',
                 fontWeight: 600,
                 fontSize: 12.5,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
               }}
             >
-              <ImageIcon size={14} /> 存成圖片
+              <ImageIcon size={14} /> 存圖
             </button>
 
             <button
@@ -1487,18 +1593,19 @@ export function GarminRouteReplayModal({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 5,
-                padding: '9px 10px',
+                padding: '9px 11px',
                 borderRadius: 12,
-                border: '1px solid rgba(148,163,184,0.32)',
-                background: 'rgba(255,255,255,0.08)',
+                border: '1px solid rgba(148,163,184,0.24)',
+                background: 'rgba(255,255,255,0.07)',
                 color: '#CBD5E1',
                 fontWeight: 600,
-                fontSize: 12,
+                fontSize: 12.5,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
               }}
               title="隱藏按鈕全螢幕重播，方便用手機內建螢幕錄影"
             >
-              <EyeOff size={14} /> 純淨播放
+              <EyeOff size={14} /> 純淨
             </button>
           </div>
         </div>
