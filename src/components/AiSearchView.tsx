@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Bot, Send, Sparkles } from 'lucide-react';
 import { askButlerAI } from '../lib/aiSearch';
 import { generateId } from '../lib/storage';
@@ -17,13 +17,80 @@ interface AiSearchViewProps {
 }
 
 const EXAMPLE_QUESTIONS = [
+  '分析一下我的跑步並給建議',
+  '結合班表安排這週運動',
   '我什麼時候換輪胎的？',
-  '機車保養總共花了多少錢？',
+  '機車保養跟油耗表現如何？',
   '臥推最重推多少？',
   '這個月運動幾次？',
-  '接下來有什麼行程？',
-  '最近體重變化如何？',
 ];
+
+function renderInlineBold(text: string): ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} style={{ color: 'var(--ink)', fontWeight: 700 }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function renderFormattedAnswer(rawText: string): ReactNode {
+  const lines = rawText.split('\n');
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, lineHeight: 1.6 }}>
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) {
+          return <div key={idx} style={{ height: 4 }} />;
+        }
+        if (/^[-*_]{3,}$/.test(line)) {
+          return (
+            <hr
+              key={idx}
+              style={{
+                border: 'none',
+                borderTop: '1px solid var(--border)',
+                margin: '4px 0',
+              }}
+            />
+          );
+        }
+        const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          return (
+            <div
+              key={idx}
+              style={{
+                fontWeight: 700,
+                fontSize: level <= 2 ? 15 : 14,
+                color: level <= 3 ? 'var(--brand)' : 'var(--ink)',
+                marginTop: idx === 0 ? 0 : 6,
+              }}
+            >
+              {renderInlineBold(headingMatch[2])}
+            </div>
+          );
+        }
+        const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} style={{ display: 'flex', gap: 6, paddingLeft: 2 }}>
+              <span style={{ color: 'var(--brand)', fontWeight: 700, flexShrink: 0 }}>•</span>
+              <span style={{ flex: 1 }}>{renderInlineBold(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return <div key={idx}>{renderInlineBold(line)}</div>;
+      })}
+    </div>
+  );
+}
 
 export function AiSearchView({
   data,
@@ -37,7 +104,7 @@ export function AiSearchView({
     {
       id: 'welcome',
       role: 'assistant',
-      text: '你好！我是你的個人生活管家。\n你可以直接用自然語言問我任何記過的事，例如：「我什麼時候換輪胎的？」、「上次換機油花了多少？」或「臥推最重推多少？」',
+      text: '你好！我是你的個人生活管家。\n你可以直接用自然語言問我任何記過的事，或請我分析你的跑步、重訓、班表與油耗趨勢！',
       timestamp: new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' }),
       providerLabel:
         settings.aiProvider === 'gemini' && settings.geminiApiKey
@@ -117,7 +184,7 @@ export function AiSearchView({
             id="ai-search-input"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="問我任何事：我什麼時候換輪胎的？"
+            placeholder="問我任何事：分析一下我的跑步並給建議"
             disabled={loading}
           />
           <button
@@ -159,7 +226,7 @@ export function AiSearchView({
                 <span>{msg.timestamp}</span>
               </div>
             )}
-            <div>{msg.text}</div>
+            {msg.role === 'assistant' ? renderFormattedAnswer(msg.text) : <div>{msg.text}</div>}
 
             {msg.sources && msg.sources.length > 0 && (
               <div className="source-list">
