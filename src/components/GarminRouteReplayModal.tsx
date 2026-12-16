@@ -162,6 +162,10 @@ export function GarminRouteReplayModal({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tilesRef = useRef<LoadedTile[]>([]);
+  const vectorSnapRef = useRef<{
+    canvas: HTMLCanvasElement;
+    projected: { x: number; y: number }[];
+  } | null>(null);
   const progressRef = useRef<number>(0);
   const playingRef = useRef<boolean>(true);
 
@@ -226,7 +230,7 @@ export function GarminRouteReplayModal({
     };
   }, [series, metrics.distanceKm, metrics.durationSec, durationMin]);
 
-  // Compute Web Mercator viewport & dark night tile URLs
+  // Compute Web Mercator viewport & fallback tile URLs + padding for Strava Dark Vector Map
   const mapPlan = useMemo(() => {
     if (!track) return null;
 
@@ -299,47 +303,74 @@ export function GarminRouteReplayModal({
       }
     }
 
-    return { projected, tileSpecs };
+    return {
+      projected,
+      tileSpecs,
+      padding: { top: topSafe, bottom: bottomSafe, left: sideSafe, right: sideSafe },
+    };
   }, [track, aspect, canvasW, canvasH, showLabels]);
 
-  // Load night map tiles with CORS enabled so canvas export & video recording work cleanly
+  // Primary: render clean Strava-style dark vector map via MapLibre + OpenFreeMap
+  // Fallback: raster tiles if WebGL or OpenFreeMap is unavailable
   useEffect(() => {
-    if (!mapPlan) return;
+    if (!mapPlan || !track) return;
     let cancelled = false;
     setTilesReady(false);
+    vectorSnapRef.current = null;
     tilesRef.current = [];
 
-    const loaded: LoadedTile[] = [];
-    let settled = 0;
-    const total = mapPlan.tileSpecs.length;
-
-    const finishOne = () => {
-      settled += 1;
-      if (!cancelled) {
-        tilesRef.current = [...loaded];
-        if (settled >= total) {
-          setTilesReady(true);
+    const loadFallbackTiles = () => {
+      const loaded: LoadedTile[] = [];
+      let settled = 0;
+      const total = mapPlan.tileSpecs.length;
+      const finishOne = () => {
+        settled += 1;
+        if (!cancelled) {
+          tilesRef.current = [...loaded];
+          if (settled >= total) {
+            setTilesReady(true);
+          }
         }
+      };
+      for (const spec of mapPlan.tileSpecs) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          loaded.push({ img, x: spec.x, y: spec.y, needsInvert: spec.needsInvert });
+          finishOne();
+        };
+        img.onerror = () => {
+          finishOne();
+        };
+        img.src = spec.url;
       }
     };
 
-    for (const spec of mapPlan.tileSpecs) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        loaded.push({ img, x: spec.x, y: spec.y, needsInvert: spec.needsInvert });
-        finishOne();
-      };
-      img.onerror = () => {
-        finishOne();
-      };
-      img.src = spec.url;
-    }
+    import('../lib/stravaDarkMap')
+      .then((m) =>
+        m.renderStravaDarkMapSnapshot({
+          width: canvasW,
+          height: canvasH,
+          points: track.points,
+          padding: mapPlan.padding,
+          showLabels,
+        })
+      )
+      .then((snap) => {
+        if (cancelled) return;
+        vectorSnapRef.current = snap;
+        setTilesReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          loadFallbackTiles();
+        }
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [mapPlan]);
+  }, [mapPlan, track, canvasW, canvasH, showLabels]);
 
   // Render a single animation frame at progress p in [0, 1]
   const drawFrame = useCallback(
@@ -349,15 +380,25 @@ export function GarminRouteReplayModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const pts = mapPlan.projected;
+      const vecSnap = vectorSnapRef.current;
+      const pts =
+        vecSnap && vecSnap.projected.length === mapPlan.projected.length
+          ? mapPlan.projected.map((orig, idx) => ({
+              ...orig,
+              x: vecSnap.projected[idx].x,
+              y: vecSnap.projected[idx].y,
+            }))
+          : mapPlan.projected;
       const themeSpec = ROUTE_THEMES.find((t) => t.id === routeTheme) || ROUTE_THEMES[0];
 
-      // 1. Deep night base background
-      ctx.fillStyle = '#090D16';
+      // 1. Deep Strava night slate base background
+      ctx.fillStyle = '#252C36';
       ctx.fillRect(0, 0, canvasW, canvasH);
 
-      // 2. Loaded street map tiles (OSM inverted to Google-Maps-Night-Mode, or native Esri Dark Gray)
-      if (tilesRef.current.length > 0) {
+      // 2. Crisp Strava-style vector map snapshot (or raster fallback)
+      if (vecSnap) {
+        ctx.drawImage(vecSnap.canvas, 0, 0, canvasW, canvasH);
+      } else if (tilesRef.current.length > 0) {
         ctx.save();
         if (tilesRef.current[0]?.needsInvert) {
           ctx.filter =
@@ -369,7 +410,6 @@ export function GarminRouteReplayModal({
           ctx.drawImage(tile.img, tile.x, tile.y, TILE_SIZE, TILE_SIZE);
         }
         ctx.restore();
-        // Subtle midnight-blue Google Maps Night Mode tint
         ctx.fillStyle = 'rgba(10, 20, 44, 0.28)';
         ctx.fillRect(0, 0, canvasW, canvasH);
       } else {
