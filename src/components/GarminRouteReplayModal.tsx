@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  Video,
   X,
 } from 'lucide-react';
 import type { GarminTrackPoint, GarminWorkoutMetrics } from '../types/butler';
@@ -27,6 +28,13 @@ interface GarminRouteReplayModalProps {
 
 type AspectPreset = 'story' | 'post' | 'square';
 type RouteTheme = 'pace' | 'hr' | 'cyan' | 'orange' | 'violet' | 'emerald';
+type CameraMode = 'static' | 'follow' | 'orbit3d';
+
+const CAMERA_MODES: { id: CameraMode; label: string }[] = [
+  { id: 'static', label: '全景固定' },
+  { id: 'follow', label: '動態跟拍' },
+  { id: 'orbit3d', label: '3D 航拍' },
+];
 
 const ASPECT_CONFIG: Record<AspectPreset, { label: string; w: number; h: number }> = {
   story: { label: '限動 9:16', w: 720, h: 1280 },
@@ -42,6 +50,11 @@ const ROUTE_THEMES: { id: RouteTheme; label: string; color: string; glow: string
   { id: 'violet', label: '賽博薰紫', color: '#C084FC', glow: '#A855F7' },
   { id: 'emerald', label: '電光極光', color: '#34D399', glow: '#10B981' },
 ];
+
+function easeInOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
@@ -133,6 +146,7 @@ export function GarminRouteReplayModal({
 }: GarminRouteReplayModalProps) {
   const [aspect, setAspect] = useState<AspectPreset>('story');
   const [routeTheme, setRouteTheme] = useState<RouteTheme>('pace');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('static');
   const [animDurationSec, setAnimDurationSec] = useState<number>(8);
   const [showLabels, setShowLabels] = useState<boolean>(true);
   const [playing, setPlaying] = useState<boolean>(true);
@@ -148,11 +162,19 @@ export function GarminRouteReplayModal({
   const mapInstanceRef = useRef<MapLibreMap | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const progressRef = useRef<number>(0);
+  const cameraModeRef = useRef<CameraMode>('static');
+  const recordingRef = useRef<boolean>(false);
+  const overviewCamRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
+  const drawOverlayRef = useRef<((ctx: CanvasRenderingContext2D, p: number, clearFirst: boolean) => void) | null>(
+    null
+  );
 
   progressRef.current = progress;
+  cameraModeRef.current = cameraMode;
+  recordingRef.current = recording;
   const { w: canvasW, h: canvasH } = ASPECT_CONFIG[aspect];
 
-  // Enrich GPS track with cumulative distances & percentile pace/HR bounds
+  // Enrich GPS track with cumulative distances, smoothed camera coordinates & percentile pace/HR bounds
   const track = useMemo(() => {
     const gps = series.filter(
       (p): p is GarminTrackPoint & { lat: number; lng: number } =>
@@ -185,6 +207,22 @@ export function GarminRouteReplayModal({
       return { ...p, spd: derivedSpd, cumKm: cumDist };
     });
 
+    // Moving-average smoothed coordinates so follow-cam glides smoothly around corners
+    const smoothRadius = Math.min(6, Math.max(2, Math.floor(enriched.length / 25)));
+    const smoothCoords: [number, number][] = enriched.map((_, idx) => {
+      let sumLng = 0;
+      let sumLat = 0;
+      let count = 0;
+      const lo = Math.max(0, idx - smoothRadius);
+      const hi = Math.min(enriched.length - 1, idx + smoothRadius);
+      for (let j = lo; j <= hi; j += 1) {
+        sumLng += enriched[j].lng;
+        sumLat += enriched[j].lat;
+        count += 1;
+      }
+      return [sumLng / count, sumLat / count];
+    });
+
     const totalGpsKm = cumDist;
     const targetKm = metrics.distanceKm && metrics.distanceKm > 0 ? metrics.distanceKm : totalGpsKm;
     const distScale = totalGpsKm > 0.01 ? targetKm / totalGpsKm : 1;
@@ -208,6 +246,7 @@ export function GarminRouteReplayModal({
 
     return {
       points: enriched.map((p) => ({ ...p, distKm: p.cumKm * distScale })),
+      smoothCoords,
       bounds: [
         [minLng, minLat],
         [maxLng, maxLat],
@@ -222,31 +261,130 @@ export function GarminRouteReplayModal({
     };
   }, [series, metrics.distanceKm, metrics.durationSec, durationMin]);
 
+  const getSafePadding = useCallback(() => {
+    const el = mapContainerRef.current;
+    if (!el) return { top: 60, bottom: 110, left: 24, right: 24 };
+    const rect = el.getBoundingClientRect();
+    const topRatio = aspect === 'story' ? 190 / 1280 : 120 / canvasH;
+    const bottomRatio = aspect === 'story' ? 320 / 1280 : 230 / canvasH;
+    const sideRatio = 68 / canvasW;
+    return {
+      top: Math.round(rect.height * topRatio),
+      bottom: Math.round(rect.height * bottomRatio),
+      left: Math.round(rect.width * sideRatio),
+      right: Math.round(rect.width * sideRatio),
+    };
+  }, [aspect, canvasW, canvasH]);
+
+  const computeOverviewCamera = useCallback(() => {
+    const map = mapInstanceRef.current;
+    const el = mapContainerRef.current;
+    if (!map || !el || !track) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const padding = getSafePadding();
+    const cam = map.cameraForBounds(track.bounds, { padding, maxZoom: 16.5 });
+    if (cam?.center && typeof cam.zoom === 'number') {
+      const c: [number, number] = Array.isArray(cam.center)
+        ? [cam.center[0], cam.center[1]]
+        : ['lng' in cam.center ? cam.center.lng : cam.center.lon, cam.center.lat];
+      overviewCamRef.current = { center: c, zoom: cam.zoom };
+      return { ...overviewCamRef.current, padding };
+    }
+    return { center: track.center, zoom: 14.5, padding };
+  }, [track, getSafePadding]);
+
   const fitRouteInView = useCallback(
     (animate = true) => {
       const map = mapInstanceRef.current;
-      const el = mapContainerRef.current;
-      if (!map || !el || !track) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-
-      // Scale safe paddings proportionally to the live CSS frame size
-      const topRatio = aspect === 'story' ? 190 / 1280 : 120 / canvasH;
-      const bottomRatio = aspect === 'story' ? 320 / 1280 : 230 / canvasH;
-      const sideRatio = 68 / canvasW;
-
-      map.fitBounds(track.bounds, {
-        padding: {
-          top: Math.round(rect.height * topRatio),
-          bottom: Math.round(rect.height * bottomRatio),
-          left: Math.round(rect.width * sideRatio),
-          right: Math.round(rect.width * sideRatio),
-        },
-        maxZoom: 16.5,
-        duration: animate ? 300 : 0,
-      });
+      if (!map || !track) return;
+      const ov = computeOverviewCamera();
+      if (!ov) return;
+      if (animate) {
+        map.easeTo({
+          center: ov.center,
+          zoom: ov.zoom,
+          pitch: 0,
+          bearing: 0,
+          padding: ov.padding,
+          duration: 360,
+        });
+      } else {
+        map.jumpTo({
+          center: ov.center,
+          zoom: ov.zoom,
+          pitch: 0,
+          bearing: 0,
+          padding: ov.padding,
+        });
+      }
     },
-    [track, aspect, canvasW, canvasH]
+    [track, computeOverviewCamera]
+  );
+
+  // Move live MapLibre camera for dynamic follow-cam or 3D aerial orbit
+  const applyCameraForProgress = useCallback(
+    (p: number, modeOverride?: CameraMode) => {
+      const mode = modeOverride ?? cameraModeRef.current;
+      if (mode === 'static') return;
+      const map = mapInstanceRef.current;
+      if (!map || !track) return;
+
+      const padding = getSafePadding();
+      const ov = overviewCamRef.current || computeOverviewCamera() || { center: track.center, zoom: 14.4 };
+      const clampedP = Math.max(0, Math.min(1, p));
+
+      if (mode === 'orbit3d') {
+        const bearing = -34 + clampedP * 68;
+        map.jumpTo({
+          center: ov.center,
+          zoom: Math.max(10.5, ov.zoom - 0.14),
+          pitch: 56,
+          bearing,
+          padding,
+        });
+        return;
+      }
+
+      // mode === 'follow': close-up tilted chase cam along smoothed runner path,
+      // then dramatic smooth zoom-out reveal during the final 15% (0.85 -> 1.0)
+      const coords = track.smoothCoords;
+      const maxF = clampedP * (coords.length - 1);
+      const i0 = Math.floor(maxF);
+      const i1 = Math.min(coords.length - 1, i0 + 1);
+      const frac = maxF - i0;
+      const headLng = coords[i0][0] + (coords[i1][0] - coords[i0][0]) * frac;
+      const headLat = coords[i0][1] + (coords[i1][1] - coords[i0][1]) * frac;
+
+      const followZoom = Math.min(16.6, Math.max(ov.zoom + 1.35, 15.6));
+      const revealStart = 0.85;
+
+      if (clampedP <= revealStart) {
+        const t = clampedP / revealStart;
+        map.jumpTo({
+          center: [headLng, headLat],
+          zoom: followZoom,
+          pitch: 44,
+          bearing: -12 + t * 24,
+          padding,
+        });
+      } else {
+        const k = easeInOutCubic((clampedP - revealStart) / (1 - revealStart));
+        const cx = headLng + (ov.center[0] - headLng) * k;
+        const cy = headLat + (ov.center[1] - headLat) * k;
+        const z = followZoom + (ov.zoom - followZoom) * k;
+        const pitch = 44 * (1 - k);
+        const bearing = 12 * (1 - k);
+        map.jumpTo({
+          center: [cx, cy],
+          zoom: z,
+          pitch,
+          bearing,
+          padding,
+        });
+      }
+    },
+    [track, getSafePadding, computeOverviewCamera]
   );
 
   // Mount live interactive Strava-style dark vector MapLibre instance inside the preview frame
@@ -273,18 +411,29 @@ export function GarminRouteReplayModal({
         });
         mapInstanceRef.current = map;
 
-        const onViewChange = () => {
-          setMapTick((n) => n + 1);
+        // Keep transparent route canvas 100% pixel-locked to WebGL map on every render frame
+        const syncOverlayCanvas = () => {
+          if (recordingRef.current) return;
+          const c = overlayCanvasRef.current;
+          const ctx = c?.getContext('2d');
+          if (ctx && drawOverlayRef.current) {
+            drawOverlayRef.current(ctx, progressRef.current, true);
+          }
         };
 
-        map.on('move', onViewChange);
-        map.on('zoom', onViewChange);
-        map.on('resize', onViewChange);
+        map.on('render', syncOverlayCanvas);
+        map.on('resize', () => {
+          computeOverviewCamera();
+          setMapTick((n) => n + 1);
+        });
 
         map.once('load', () => {
           if (cancelled || !map) return;
           setMapReady(true);
           fitRouteInView(false);
+          if (cameraModeRef.current !== 'static') {
+            applyCameraForProgress(progressRef.current);
+          }
           setMapTick((n) => n + 1);
         });
 
@@ -322,11 +471,16 @@ export function GarminRouteReplayModal({
     if (!map || !mapReady) return;
     const id = window.setTimeout(() => {
       map.resize();
-      fitRouteInView(false);
+      computeOverviewCamera();
+      if (cameraModeRef.current === 'static') {
+        fitRouteInView(false);
+      } else {
+        applyCameraForProgress(progressRef.current);
+      }
       setMapTick((n) => n + 1);
     }, 60);
     return () => window.clearTimeout(id);
-  }, [aspect, cleanMode, mapReady, fitRouteInView]);
+  }, [aspect, cleanMode, mapReady, computeOverviewCamera, fitRouteInView, applyCameraForProgress]);
 
   // Toggle road/park labels instantly without reloading map or losing zoom/pan!
   useEffect(() => {
@@ -785,7 +939,9 @@ export function GarminRouteReplayModal({
     [track, projectPointsToCanvas, routeTheme, canvasW, canvasH, aspect, sportName, workoutDate, metrics, title]
   );
 
-  // Playback loop on transparent overlay canvas
+  drawOverlayRef.current = drawOverlay;
+
+  // Playback loop on transparent overlay canvas + live animated camera
   useEffect(() => {
     const drawCurrent = (p: number) => {
       const c = overlayCanvasRef.current;
@@ -810,6 +966,7 @@ export function GarminRouteReplayModal({
         next = 1;
         progressRef.current = 1;
         setProgress(1);
+        applyCameraForProgress(1);
         drawCurrent(1);
         setPlaying(false);
         return;
@@ -817,13 +974,14 @@ export function GarminRouteReplayModal({
 
       progressRef.current = next;
       setProgress(next);
+      applyCameraForProgress(next);
       drawCurrent(next);
       rafId = requestAnimationFrame(step);
     };
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, recording, animDurationSec, drawOverlay, mapTick]);
+  }, [playing, recording, animDurationSec, drawOverlay, applyCameraForProgress, mapTick]);
 
   // Redraw overlay whenever user pans/zooms map or scrubs progress while paused
   useEffect(() => {
@@ -834,10 +992,23 @@ export function GarminRouteReplayModal({
     }
   }, [progress, playing, recording, drawOverlay, mapTick]);
 
-  function handleReplay() {
+  function handleReplay(modeOverride?: CameraMode) {
     progressRef.current = 0;
     setProgress(0);
+    if ((modeOverride ?? cameraModeRef.current) !== 'static') {
+      applyCameraForProgress(0, modeOverride);
+    }
     setPlaying(true);
+  }
+
+  function handleCameraModeChange(nextMode: CameraMode) {
+    cameraModeRef.current = nextMode;
+    setCameraMode(nextMode);
+    if (nextMode === 'static') {
+      fitRouteInView(true);
+    } else {
+      handleReplay(nextMode);
+    }
   }
 
   function captureMapBackdrop(): HTMLCanvasElement {
@@ -865,6 +1036,9 @@ export function GarminRouteReplayModal({
   function handleDownloadPng() {
     setProgress(1);
     setPlaying(false);
+    if (cameraModeRef.current !== 'static') {
+      applyCameraForProgress(1);
+    }
     const backdrop = captureMapBackdrop();
     const ctx = backdrop.getContext('2d');
     if (!ctx) return;
@@ -876,15 +1050,15 @@ export function GarminRouteReplayModal({
       a.href = dataUrl;
       a.download = `${safeName}-night-route.png`;
       a.click();
-      setRecordMsg('已依目前縮放範圍下載高畫質夜景圖（PNG）！');
+      setRecordMsg('已依目前視角下載高畫質夜景圖（PNG）！');
     } catch {
-      setRecordMsg('匯出失敗，請改用「純淨播放」直接截圖');
+      setRecordMsg('匯出失敗，請改用「純淨」直接截圖');
     }
   }
 
   async function handleRecordVideo() {
     if (typeof MediaRecorder === 'undefined') {
-      setRecordMsg('此瀏覽器不支援直接錄影，可點「純淨播放」用手機內建螢幕錄影！');
+      setRecordMsg('此瀏覽器不支援直接錄影，可點「純淨」用手機內建螢幕錄影！');
       return;
     }
 
@@ -897,15 +1071,17 @@ export function GarminRouteReplayModal({
     ];
     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
 
+    const activeCamera = cameraModeRef.current;
+    const isDynamicCam = activeCamera !== 'static';
+    const modeLabel =
+      activeCamera === 'follow' ? '動態跟拍' : activeCamera === 'orbit3d' ? '3D 航拍' : '夜景';
+
     setRecording(true);
+    recordingRef.current = true;
     setPlaying(false);
-    setRecordMsg(`正在依目前縮放範圍錄製 ${animDurationSec} 秒夜景動態影片…`);
+    setRecordMsg(`正在錄製 ${animDurationSec} 秒${modeLabel}動態影片…`);
 
     try {
-      // Snapshot the current zoomed/panned Strava Dark Vector Map once, then composite 30fps frames
-      const mapBackdrop = captureMapBackdrop();
-      const lockedProjected = projectPointsToCanvas();
-
       const exportCanvas = document.createElement('canvas');
       exportCanvas.width = canvasW;
       exportCanvas.height = canvasH;
@@ -913,6 +1089,9 @@ export function GarminRouteReplayModal({
       if (!exportCtx || typeof exportCanvas.captureStream !== 'function') {
         throw new Error('瀏覽器不支援 Canvas 錄影');
       }
+
+      const mapBackdrop = !isDynamicCam ? captureMapBackdrop() : null;
+      const lockedProjected = !isDynamicCam ? projectPointsToCanvas() : undefined;
 
       const stream = exportCanvas.captureStream(30);
       const chunks: BlobPart[] = [];
@@ -931,35 +1110,84 @@ export function GarminRouteReplayModal({
         };
       });
 
+      const waitForMapRender = (m: MapLibreMap) =>
+        new Promise<void>((res) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            m.off('render', done);
+            res();
+          };
+          m.once('render', done);
+          window.setTimeout(done, 45);
+        });
+
+      const waitNextRaf = () => new Promise<number>((res) => requestAnimationFrame(res));
+
       recorder.start();
 
       const totalAnimMs = animDurationSec * 1000;
       const holdEndMs = 1200;
       const startMs = performance.now();
 
-      await new Promise<void>((resolve) => {
-        const tick = (now: number) => {
+      if (!isDynamicCam && mapBackdrop) {
+        await new Promise<void>((resolve) => {
+          const tick = (now: number) => {
+            const elapsed = now - startMs;
+            const p = Math.min(1, elapsed / totalAnimMs);
+            progressRef.current = p;
+            setProgress(p);
+
+            exportCtx.drawImage(mapBackdrop, 0, 0, canvasW, canvasH);
+            drawOverlay(exportCtx, p, false, lockedProjected);
+
+            const prevCtx = overlayCanvasRef.current?.getContext('2d');
+            if (prevCtx) drawOverlay(prevCtx, p, true, lockedProjected);
+
+            if (elapsed < totalAnimMs + holdEndMs) {
+              requestAnimationFrame(tick);
+            } else {
+              resolve();
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      } else {
+        // Dynamic follow-cam or 3D aerial orbit: move live WebGL camera & composite pixel-locked frames
+        const map = mapInstanceRef.current;
+        while (true) {
+          const now = await waitNextRaf();
           const elapsed = now - startMs;
           const p = Math.min(1, elapsed / totalAnimMs);
           progressRef.current = p;
           setProgress(p);
 
-          // Composite backdrop + route + HUD onto export canvas
-          exportCtx.drawImage(mapBackdrop, 0, 0, canvasW, canvasH);
-          drawOverlay(exportCtx, p, false, lockedProjected);
-
-          // Also keep visible preview in sync
-          const prevCtx = overlayCanvasRef.current?.getContext('2d');
-          if (prevCtx) drawOverlay(prevCtx, p, true, lockedProjected);
-
-          if (elapsed < totalAnimMs + holdEndMs) {
-            requestAnimationFrame(tick);
-          } else {
-            resolve();
+          if (map) {
+            applyCameraForProgress(p, activeCamera);
+            map.triggerRepaint();
+            await waitForMapRender(map);
           }
-        };
-        requestAnimationFrame(tick);
-      });
+
+          exportCtx.fillStyle = '#252C36';
+          exportCtx.fillRect(0, 0, canvasW, canvasH);
+          if (map) {
+            try {
+              exportCtx.drawImage(map.getCanvas(), 0, 0, canvasW, canvasH);
+            } catch {
+              // ignore WebGL transient read failure
+            }
+          }
+          drawOverlay(exportCtx, p, false);
+
+          const prevCtx = overlayCanvasRef.current?.getContext('2d');
+          if (prevCtx) drawOverlay(prevCtx, p, true);
+
+          if (elapsed >= totalAnimMs + holdEndMs) {
+            break;
+          }
+        }
+      }
 
       recorder.stop();
       const blob = await stoppedPromise;
@@ -972,7 +1200,7 @@ export function GarminRouteReplayModal({
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 
-      setRecordMsg(`已下載動態夜景影片（.${ext}），可直接發 IG 限動／Reels！`);
+      setRecordMsg(`已下載${modeLabel}影片（.${ext}），可直接發 IG 限動／Reels！`);
     } catch (err) {
       setRecordMsg(
         err instanceof Error
@@ -980,6 +1208,7 @@ export function GarminRouteReplayModal({
           : '錄影失敗，可改用「純淨播放」搭配手機螢幕錄影'
       );
     } finally {
+      recordingRef.current = false;
       setRecording(false);
     }
   }
@@ -1024,7 +1253,11 @@ export function GarminRouteReplayModal({
               動態夜景 PO 文
             </div>
             <span style={{ fontSize: 11, color: '#64748B', paddingLeft: 21 }}>
-              雙指縮放 · 拖曳調整擷取範圍
+              {cameraMode === 'static'
+                ? '雙指縮放 · 拖曳調整擷取範圍'
+                : cameraMode === 'follow'
+                  ? '鏡頭動態跟拍中 · 尾段自動拉遠揭曉全路線'
+                  : '3D 俯視航拍中 · 錄製影片會同步保留運鏡'}
             </span>
           </div>
           <button
@@ -1052,7 +1285,7 @@ export function GarminRouteReplayModal({
       <div
         style={{
           position: 'relative',
-          height: cleanMode ? '94dvh' : '60dvh',
+          height: cleanMode ? '94dvh' : '56dvh',
           maxWidth: cleanMode ? '100vw' : 'calc(100vw - 24px)',
           aspectRatio: `${canvasW} / ${canvasH}`,
           borderRadius: cleanMode ? 0 : 18,
@@ -1094,8 +1327,8 @@ export function GarminRouteReplayModal({
           }}
         />
 
-        {/* Floating Zoom In / Zoom Out / Recenter Controls (NOT included in exported video/PNG) */}
-        {!cleanMode && !recording && (
+        {/* Floating Zoom In / Zoom Out / Recenter Controls (shown in static mode, never exported) */}
+        {!cleanMode && !recording && cameraMode === 'static' && (
           <div
             style={{
               position: 'absolute',
@@ -1225,7 +1458,7 @@ export function GarminRouteReplayModal({
         </div>
       )}
 
-      {/* Clean Organized 4-Row Controls */}
+      {/* Clean Organized Controls */}
       {!cleanMode && (
         <div
           style={{
@@ -1235,10 +1468,10 @@ export function GarminRouteReplayModal({
             background: 'rgba(15, 23, 42, 0.92)',
             border: '1px solid rgba(148, 163, 184, 0.18)',
             borderRadius: 18,
-            padding: '12px 12px 11px',
+            padding: '11px 12px',
             display: 'flex',
             flexDirection: 'column',
-            gap: 10,
+            gap: 9,
             color: '#E2E8F0',
           }}
         >
@@ -1270,7 +1503,7 @@ export function GarminRouteReplayModal({
             <button
               type="button"
               disabled={recording}
-              onClick={handleReplay}
+              onClick={() => handleReplay()}
               style={{
                 width: 32,
                 height: 32,
@@ -1299,6 +1532,9 @@ export function GarminRouteReplayModal({
                 const val = Number(e.target.value) / 1000;
                 progressRef.current = val;
                 setProgress(val);
+                if (cameraModeRef.current !== 'static') {
+                  applyCameraForProgress(val);
+                }
               }}
               style={{ flex: 1, accentColor: '#38BDF8' }}
               aria-label="動畫進度"
@@ -1314,6 +1550,62 @@ export function GarminRouteReplayModal({
             >
               {Math.round(progress * 100)}%
             </span>
+          </div>
+
+          {/* Row 2: Camera Mode Switcher (全景固定 / 動態跟拍 / 3D 航拍) */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: '#94A3B8',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Video size={13} style={{ color: '#38BDF8' }} />
+              鏡頭
+            </span>
+            <div
+              style={{
+                flex: 1,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                padding: 2,
+                borderRadius: 10,
+                background: 'rgba(255,255,255,0.06)',
+                border: '1px solid rgba(148,163,184,0.14)',
+              }}
+            >
+              {CAMERA_MODES.map((m) => {
+                const active = cameraMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={recording}
+                    onClick={() => handleCameraModeChange(m.id)}
+                    style={{
+                      padding: '5px 6px',
+                      borderRadius: 8,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      border: 'none',
+                      cursor: 'pointer',
+                      background: active
+                        ? 'linear-gradient(135deg, rgba(14,165,233,0.32), rgba(99,102,241,0.32))'
+                        : 'transparent',
+                      color: active ? '#F8FAFC' : '#94A3B8',
+                      boxShadow: active ? 'inset 0 0 0 1px rgba(56,189,248,0.45)' : 'none',
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Row 2: Aspect + Duration + Labels Toggle (single neat aligned bar) */}
