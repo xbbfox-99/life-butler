@@ -667,40 +667,89 @@ export function GarminRouteReplayModal({
         ctx.fillText(col.unit, cx + vw + 3, row2Y + 25);
       });
 
-      // Row 3: Mini live HR sparkline (in story & post mode)
+      // Row 3: Mini live Pace sparkline (higher = faster pace, matching the Pace Gradient palette)
       if (aspect === 'story' || aspect === 'post') {
         const spX = innerX;
         const spW = cardW - 52;
-        const spH = aspect === 'story' ? 54 : 34;
+        const spH = aspect === 'story' ? 56 : 36;
         const spY = cardY + cardH - spH - 22;
 
-        // Subtle baseline
+        // Subtle container
         ctx.fillStyle = 'rgba(255,255,255,0.04)';
         drawRoundedRect(ctx, spX, spY, spW, spH, 10);
         ctx.fill();
 
-        const hrRange = Math.max(10, track.maxHr - track.minHr);
-        ctx.beginPath();
-        let started = false;
+        const spdRange = Math.max(1.5, track.maxSpd - track.minSpd);
+        const padBottomSp = 7;
+        const padTopSp = aspect === 'story' ? 16 : 8;
+        const usableH = Math.max(8, spH - padTopSp - padBottomSp);
+
+        const spCoords: { x: number; y: number }[] = [];
         for (let i = 0; i <= wholeIdx; i += 1) {
-          const hVal = pts[i].hr;
-          if (!hVal) continue;
+          const sVal = pts[i].spd;
+          if (typeof sVal !== 'number' || !Number.isFinite(sVal) || sVal <= 0.3) continue;
+          const clampedRatio = Math.max(0, Math.min(1, (sVal - track.minSpd) / spdRange));
           const sx = spX + 8 + (i / (pts.length - 1)) * (spW - 16);
-          const sy = spY + spH - 8 - ((hVal - track.minHr) / hrRange) * (spH - 16);
-          if (!started) {
-            ctx.moveTo(sx, sy);
-            started = true;
-          } else {
-            ctx.lineTo(sx, sy);
-          }
+          const sy = spY + spH - padBottomSp - clampedRatio * usableH;
+          spCoords.push({ x: sx, y: sy });
         }
-        if (started) {
-          ctx.strokeStyle = '#F43F5E';
-          ctx.lineWidth = 2.4;
-          ctx.shadowColor = '#F43F5E';
+
+        if (spCoords.length >= 2) {
+          // Vertical gradient matching the Pace Gradient (bottom=slow blue -> top=fast red/orange)
+          const strokeGrad = ctx.createLinearGradient(0, spY + spH - padBottomSp, 0, spY + padTopSp);
+          strokeGrad.addColorStop(0, '#38BDF8');
+          strokeGrad.addColorStop(0.35, '#34D399');
+          strokeGrad.addColorStop(0.68, '#FACC15');
+          strokeGrad.addColorStop(0.88, '#FB923C');
+          strokeGrad.addColorStop(1, '#F43F5E');
+
+          // Soft area glow underneath
+          const areaGrad = ctx.createLinearGradient(0, spY + padTopSp, 0, spY + spH);
+          areaGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+          areaGrad.addColorStop(1, 'rgba(56, 189, 248, 0.01)');
+
+          ctx.beginPath();
+          spCoords.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.lineTo(spCoords[spCoords.length - 1].x, spY + spH - 3);
+          ctx.lineTo(spCoords[0].x, spY + spH - 3);
+          ctx.closePath();
+          ctx.fillStyle = areaGrad;
+          ctx.fill();
+
+          // Glowing pace curve line
+          ctx.beginPath();
+          spCoords.forEach((pt, idx) => {
+            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.strokeStyle = strokeGrad;
+          ctx.lineWidth = 2.6;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.shadowColor = '#38BDF8';
           ctx.shadowBlur = 8;
           ctx.stroke();
           ctx.shadowBlur = 0;
+
+          // Live moving dot at current tip
+          const tip = spCoords[spCoords.length - 1];
+          ctx.beginPath();
+          ctx.arc(tip.x, tip.y, 3.6, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.shadowColor = '#38BDF8';
+          ctx.shadowBlur = 10;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+        }
+
+        // Subtle label
+        if (aspect === 'story') {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+          ctx.font = '600 10.5px system-ui, -apple-system, "Noto Sans TC", sans-serif';
+          ctx.fillText('配速曲線（越高越快）', spX + 10, spY + 13);
         }
       }
 
