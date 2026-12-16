@@ -487,7 +487,7 @@ export function SettingsSheet({
               onChange={(e) => updateField('aiProvider', e.target.value as AiProvider)}
             >
               <option value="local">內建智慧引擎（免費離線、零設定）</option>
-              <option value="gemini">Google Gemini API（gemini-2.5-flash）</option>
+              <option value="gemini">Google Gemini API（免費最新 Gemini 4 Hydrogen）</option>
               <option value="openai">OpenAI API（gpt-4o-mini）</option>
             </select>
           </div>

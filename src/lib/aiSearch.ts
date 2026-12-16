@@ -750,37 +750,57 @@ ${JSON.stringify(contextPayload)}`;
   try {
     if (wantsGemini) {
       const apiKey = settings.geminiApiKey.trim();
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: `${systemPrompt}\n\n使用者問題：${query}` }],
+      const geminiModels = [
+        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+      ];
+      let lastStatus = '';
+      for (const m of geminiModels) {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${m.id}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{ text: `${systemPrompt}\n\n使用者問題：${query}` }],
+                },
+              ],
+              generationConfig: {
+                temperature: 0.3,
+                maxOutputTokens: 2048,
               },
-            ],
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: 2048,
-            },
-          }),
-        }
-      );
+            }),
+          }
+        );
 
-      if (!resp.ok) {
-        throw new Error(`Gemini HTTP ${resp.status}`);
+        if (resp.ok) {
+          const json = await resp.json();
+          const parts: { text?: string; thought?: boolean }[] =
+            json?.candidates?.[0]?.content?.parts || [];
+          const text = parts
+            .filter((p) => !p.thought && typeof p.text === 'string')
+            .map((p) => p.text)
+            .join('\n')
+            .trim();
+          if (text) {
+            return {
+              answer: text,
+              sources: retrieved,
+              providerLabel: m.label,
+            };
+          }
+        }
+        lastStatus = `${m.id} HTTP ${resp.status}`;
+        // Don't retry other models if API key itself is invalid (401/403)
+        if (resp.status === 401 || resp.status === 403) {
+          throw new Error(`API Key 無效或權限不足（HTTP ${resp.status}）`);
+        }
       }
-      const json = await resp.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!text) throw new Error('Gemini 回傳空內容');
-      return {
-        answer: text,
-        sources: retrieved,
-        providerLabel: 'Gemini AI',
-      };
+      throw new Error(`Gemini 呼叫失敗（${lastStatus}）`);
     }
 
     if (wantsOpenAI) {
